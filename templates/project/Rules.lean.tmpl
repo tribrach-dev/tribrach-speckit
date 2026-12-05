@@ -1,0 +1,72 @@
+import Tribrach.Cards
+import Tribrach.Conflicts
+
+/-!
+# Rules for {{FEATURE}}
+
+Written from `../spec.md`. Each rule records the requirements it states
+with the stamp of the text it was written from (`req "FR-001" "…"`), so a
+requirement edited later shows up until its rule is read again.
+
+Requirements found in the spec, each with the stamp to record as
+`req "ID" "STAMP"` on the rule that states it:
+
+```
+{{REQUIREMENTS}}
+```
+
+Replace the placeholder model below with the feature's own: its state, its
+operations and what each does. Then write one rule per requirement or
+acceptance scenario that can be one, and declare the rest in `notRules`
+with why (a speed target, a visual). Prove `preserves`; `lake exe cards`
+fails while a rule never applies, never says no or is broken by the model.
+-/
+
+open Tribrach Tribrach.Cards Tribrach.Spec
+
+namespace {{NAME}}
+
+/-- Placeholder: replace with the feature's state. -/
+structure State where
+  done : Bool := false
+  deriving DecidableEq, Repr
+
+/-- Placeholder: replace with the feature's operations. -/
+inductive Op where
+  | finish
+  deriving DecidableEq, Repr
+
+def step : Op → State → State
+  | .finish, _ => { done := true }
+
+/-- What must always hold. -/
+def safe (_ : State) : Bool := true
+
+abbrev model : Model where
+  State := State
+  Inv := fun s => safe s = true
+  Op := Op
+  step := step
+
+theorem preserves : model.Preserves := by
+  intro o s _
+  cases o <;> rfl
+
+def rules : List (Rule model) := [
+  { name := "Finishing", plain := "Finishing marks the work done."
+    applies := fun _ o => o == .finish
+    holds := fun _ _ a => a.done
+    requirements := [] }]
+
+def setup : Setup model where
+  ops := [.finish]
+  start := {}
+  depth := 3
+  same := (· == ·)
+  showState := fun s => if s.done then "done" else "not done"
+  showOp := fun | .finish => "`finish`"
+  outcomes := [{ done := false }, { done := true }]
+  rules := rules
+  notRules := []
+
+end {{NAME}}

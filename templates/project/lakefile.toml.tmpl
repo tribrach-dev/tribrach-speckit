@@ -1,0 +1,18 @@
+name = "{{FEATURE}}-rules"
+defaultTargets = ["{{NAME}}", "cards", "report"]
+
+[[require]]
+name = "tribrach"
+git = "https://github.com/tribrach-dev/tribrach"
+rev = "{{CORE_REV}}"
+
+[[lean_lib]]
+name = "{{NAME}}"
+
+[[lean_exe]]
+name = "cards"
+root = "Main"
+
+[[lean_exe]]
+name = "report"
+root = "Report"

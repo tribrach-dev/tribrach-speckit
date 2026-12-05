@@ -1,0 +1,115 @@
+# Tribrach spec check: a card per spec requirement on every pull request.
+#
+# For one Spec Kit feature (a folder with spec.md and a tribrach/ Lean
+# project, as /speckit.tribrach.rules writes it), this action:
+#
+# - runs core's pull request check (tribrach-dev/tribrach/actions/pr-check)
+#   on the feature's project: it compares the evidence report with the base
+#   branch's, keeps one comment per feature up to date and fails on weaker
+#   or refuted evidence, such as a requirement edited without its rule;
+# - adds the cards page to that comment: each requirement with its rules,
+#   their examples, review status and what the spec doesn't say;
+# - annotates each requirement that changed since its rule was written, and
+#   each Go or Swift function whose Lean definition changed since it was
+#   checked, on the line that records the old stamp.
+#
+#   on: pull_request
+#   permissions:
+#     contents: read
+#     pull-requests: write
+#   jobs:
+#     spec:
+#       runs-on: ubuntu-latest
+#       steps:
+#         - uses: actions/checkout@v4
+#           with:
+#             fetch-depth: 0
+#         - uses: tribrach-dev/tribrach-speckit@<tag or commit>
+#           with:
+#             feature: specs/001-my-feature
+#
+# `/speckit.tribrach.ci` writes a workflow that finds every feature with a
+# tribrach/ project and runs this action for each.
+name: Tribrach spec check
+description: A card per Spec Kit requirement on each pull request, and a failing check when a requirement drifts from its proved rule.
+branding:
+  icon: check-square
+  color: blue
+
+inputs:
+  feature:
+    description: The feature folder (with spec.md and tribrach/), relative to the repository root.
+    required: true
+  root:
+    description: The folder that holds specs/ (the Spec Kit project root), relative to the repository root.
+    default: "."
+  links:
+    description: Also annotate Go and Swift functions whose Lean definition changed ("true" or "false"). With one job per feature, set it on one job only.
+    default: "true"
+  reviews:
+    description: A rule reviews file (tribrach.rule-reviews.v1), relative to the feature's tribrach/ folder. Used when it exists.
+    default: rules.reviews.json
+  fail-on:
+    description: Evidence changes that fail the check (see core's pr-check).
+    default: weaker,refuted
+  comment:
+    description: Post or update the pull request comment ("true" or "false").
+    default: "true"
+  token:
+    description: Token for the comment.
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: 0 when nothing named in fail-on happened.
+    value: ${{ steps.check.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - name: Find the feature's project
+      id: find
+      shell: bash
+      env:
+        FEATURE: ${{ inputs.feature }}
+        REVIEWS: ${{ inputs.reviews }}
+      run: |
+        feature="${FEATURE%/}"
+        if [ ! -f "$feature/spec.md" ] || [ ! -f "$feature/tribrach/lakefile.toml" ]; then
+          echo "::error::TRK0501 $feature needs spec.md and tribrach/lakefile.toml; fix: run /speckit.tribrach.rules for the feature"
+          exit 1
+        fi
+        cards="--spec ../spec.md"
+        if [ -f "$feature/tribrach/$REVIEWS" ]; then cards="$cards --review $REVIEWS"; fi
+        echo "project=$feature/tribrach" >> "$GITHUB_OUTPUT"
+        echo "cards=$cards" >> "$GITHUB_OUTPUT"
+        echo "key=$(basename "$feature")" >> "$GITHUB_OUTPUT"
+    - name: Annotate drift
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/scripts/tribrach_spec.py
+        ROOT: ${{ inputs.root }}
+        FEATURE: ${{ inputs.feature }}
+        LINKS: ${{ inputs.links }}
+      run: |
+        python3 "$SCRIPT" drift "$FEATURE" --root "$ROOT" --json > "$RUNNER_TEMP/drift.json" || true
+        echo '[]' > "$RUNNER_TEMP/links.json"
+        if [ "$LINKS" = "true" ]; then python3 "$SCRIPT" links --root "$ROOT" --json > "$RUNNER_TEMP/links.json" || true; fi
+        python3 - "$ROOT" "$RUNNER_TEMP/drift.json" "$RUNNER_TEMP/links.json" <<'PY'
+        import json, os, sys
+        root = sys.argv[1]
+        for path in sys.argv[2:]:
+            for f in json.load(open(path)):
+                msg = f"{f['code']} {f['reason']}; fix: {f['fix']}".replace("%", "%25").replace("\n", "%0A")
+                print(f"::error file={os.path.normpath(os.path.join(root, f['file']))},line={f['line']},title=Spec drift::{msg}")
+        PY
+    - name: Compare evidence with the base and comment
+      id: check
+      uses: tribrach-dev/tribrach/actions/pr-check@d47c25de29bb4eb685ae94bdb4cff1dd58206109
+      with:
+        project: ${{ steps.find.outputs.project }}
+        cards: ${{ steps.find.outputs.cards }}
+        key: ${{ steps.find.outputs.key }}
+        fail-on: ${{ inputs.fail-on }}
+        comment: ${{ inputs.comment }}
+        token: ${{ inputs.token }}

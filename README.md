@@ -1,0 +1,140 @@
+# Tribrach for Spec Kit
+
+A [Spec Kit](https://github.com/github/spec-kit) extension that turns a
+feature spec's acceptance criteria into rules in Lean, proves them, and
+keeps them honest as the spec and the code change.
+
+> Status: pre-alpha (0.1.0). Formats come from
+> [Tribrach](https://github.com/tribrach-dev/tribrach) core and may change.
+
+## What it does
+
+- **Rules from the spec.** `/speckit.tribrach.rules` writes a small model
+  of the feature and one rule per requirement (`FR-001`) or acceptance
+  scenario (`US1-AS2`), proves the model keeps its invariant, and checks
+  every rule over every situation reachable in a few steps.
+- **Questions, not guesses.** Two requirements that no outcome can satisfy
+  together come back as a question: which wins? So do the situations no
+  requirement covers ("what the spec doesn't say") and any
+  `[NEEDS CLARIFICATION]` left in the text.
+- **Drift, always on.** Each rule records the id of each requirement it
+  states and a stamp of its text. After every tool use of the coding agent,
+  a hook compares the stamps with the spec (no build, any language) and
+  tells the agent once when a requirement changed since its rule was
+  written. A model check that runs only when someone remembers to ask
+  misses drift made during an unrelated edit; this one doesn't wait to be
+  asked.
+- **Linked code.** Where the feature has Go or Swift code annotated with
+  `//tribrach:link` ([tribrach-go](https://github.com/tribrach-dev/tribrach-go),
+  [tribrach-swift](https://github.com/tribrach-dev/tribrach-swift)), the
+  hook and the check compare its stamps with the Lean side too.
+- **A card per requirement on pull requests.** The GitHub Action keeps one
+  comment per feature up to date: each requirement, the rules that state
+  it, their examples and review status. It fails the check when a
+  requirement was edited without its rule (naming the stamp to record) or
+  a rule lost evidence, and annotates the stale line.
+
+## Install
+
+```bash
+specify extension add tribrach --from https://github.com/tribrach-dev/tribrach-speckit/archive/refs/tags/v0.1.0.zip
+```
+
+or, from a clone, `specify extension add --dev path/to/tribrach-speckit`.
+It needs Python 3 (as Spec Kit does) and, to build rules,
+[elan](https://github.com/leanprover/elan): the first build downloads Lean
+and Tribrach.
+
+## Commands and hooks
+
+| Command | When | What |
+| --- | --- | --- |
+| `speckit.tribrach.rules` | after `plan` (optional hook), or any time | Model, rules with requirement stamps, proof, conflict check, questions for the user |
+| `speckit.tribrach.check` | after `implement` (mandatory hook) | Drift, proofs, `cards --spec --require-current`, conflicts, linked Go/Swift code |
+| `speckit.tribrach.drift` | after every agent tool use (`post_tool_use` event) | Requirements edited since their rule; stale code links. Silent when nothing is wrong or nothing changed |
+| `speckit.tribrach.ci` | once | Writes `.github/workflows/tribrach-spec.yml` |
+
+Each feature's rules live next to its spec:
+
+```
+specs/001-feature/
+  spec.md
+  tribrach/            Lean project (lakefile pins a Tribrach commit)
+    Feature.lean       model, proof, rules with `req "FR-001" "<stamp>"`
+    Main.lean          `lake exe cards …`, `lake exe cards conflicts`
+    Report.lean        evidence report the pull request check compares
+    RULES.md           the rule cards
+    SPEC-CHECK.md      a card per requirement
+```
+
+The script behind the commands runs on its own too:
+
+```bash
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py requirements specs/001-feature/spec.md
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py drift
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py check
+```
+
+| Code | Meaning |
+| --- | --- |
+| TRK0101 | A requirement changed since the rule recording it was written |
+| TRK0102 | A rule records a requirement the spec no longer has |
+| TRK0103 | Two requirements share an id |
+| TRK0201 | A linked Go/Swift function has no readable manifest above it |
+| TRK0202 | A linked function names a Lean definition the manifest doesn't link |
+| TRK0203 | The Lean definition changed since the function was checked against it |
+| TRK0301 | No spec.md to scaffold from |
+| TRK0401 | `lake` isn't installed |
+| TRK0501 | The action's feature has no spec.md or tribrach/ project |
+
+Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
+`lake exe cards`.
+
+## Pull requests
+
+`/speckit.tribrach.ci` writes a workflow that finds every feature with a
+`tribrach/` project and runs this repository's action for each:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- uses: tribrach-dev/tribrach-speckit@v0.1.0
+  with:
+    feature: specs/001-feature
+```
+
+The action runs core's [`actions/pr-check`](https://github.com/tribrach-dev/tribrach/tree/main/actions/pr-check)
+on the feature's project (evidence report on the pull request and on its
+base, compared), adds the cards page to its comment, and annotates drift.
+The repository needs nothing else: the job installs Lean, and only needs
+`pull-requests: write` for the comment. Reviews of rule cards without Lean
+go in `tribrach/rules.reviews.json` (`tribrach.rule-reviews.v1`); the cards
+then show who approved each rule and which approvals went stale.
+
+## How drift is detected
+
+Spec Kit specs number their requirements (`- **FR-001**: System MUST …`)
+and acceptance scenarios (`1. **Given** …` under `### User Story 1`). The
+stamp of a requirement is FNV-1a 64 over its text with whitespace runs
+made one space, so re-wrapping keeps it and changing a word doesn't. The
+reader and the stamp are core's (`Tribrach.Spec`); this extension's Python
+follows core's conformance cases exactly, so the hook, `lake exe cards
+--spec` and the pull request check always agree.
+
+## Example: an extension catalogue's trust rules
+
+[examples/catalog-trust](examples/catalog-trust) models installing an
+extension from a catalogue: a download must be pinned to a release tag,
+an archive is trusted only after its checksum matched, and an entry whose
+provenance can't be read is refused (fail closed). The model is proved;
+nine requirements and scenarios are rules, one speed target is declared not
+a rule. Negative cases: a loosened requirement (drift), a requirement that
+contradicts checksum-first (conflict), four seeded bugs, and a Go function
+whose stamp went stale. The search also answers a question the spec leaves
+open. See its README.
+
+## License
+
+Apache-2.0. Contributions are signed off under the DCO (see
+[CONTRIBUTING.md](CONTRIBUTING.md)).

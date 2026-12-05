@@ -1,0 +1,41 @@
+# Written by /speckit.tribrach.ci (Tribrach for Spec Kit). On each pull
+# request, every feature with a tribrach/ project gets one comment: a card
+# per spec requirement, and a failing check when a requirement was edited
+# without its rule, or a rule lost evidence.
+name: Tribrach spec check
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  features:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.find.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          list=$(for d in specs/*/; do if [ -f "${d}tribrach/lakefile.toml" ]; then echo "${d%/}"; fi; done |
+            python3 -c 'import json, sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  spec:
+    needs: features
+    if: needs.features.outputs.list != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ${{ fromJSON(needs.features.outputs.list) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: {{ACTION_REF}}
+        with:
+          feature: ${{ matrix.feature }}
+          links: ${{ strategy.job-index == 0 }}

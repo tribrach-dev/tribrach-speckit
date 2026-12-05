@@ -1,0 +1,58 @@
+schema_version: "1.0"
+
+extension:
+  id: tribrach
+  name: "Tribrach: proved rules from your spec"
+  version: "0.1.0"
+  description: "Turn a spec's acceptance criteria into Lean rules with proofs, raise contradictions and open cases as questions, and catch spec-to-rule drift after every agent edit and on every pull request"
+  author: tribrach-dev
+  repository: https://github.com/tribrach-dev/tribrach-speckit
+  license: Apache-2.0
+  homepage: https://github.com/tribrach-dev/tribrach
+
+requires:
+  speckit_version: ">=0.9.0"
+  tools:
+    - name: python3
+      required: true
+    - name: lake
+      required: false
+    - name: tribrach-vet
+      required: false
+
+provides:
+  commands:
+    - name: speckit.tribrach.rules
+      file: commands/speckit.tribrach.rules.md
+      description: "Write proved Lean rules from the spec's requirements and acceptance scenarios, and raise contradictions and open cases as questions"
+    - name: speckit.tribrach.check
+      file: commands/speckit.tribrach.check.md
+      description: "Check that every requirement's rule was written from its current text, the rules hold and don't conflict, and linked code matches"
+    - name: speckit.tribrach.drift
+      file: commands/speckit.tribrach.drift.md
+      description: "Report requirements edited since their rule was written (runs after each agent tool use)"
+    - name: speckit.tribrach.ci
+      file: commands/speckit.tribrach.ci.md
+      description: "Write a GitHub workflow that puts a card per requirement on each pull request"
+
+hooks:
+  after_plan:
+    command: speckit.tribrach.rules
+    optional: true
+    prompt: "Write proved rules from the spec's requirements before tasks?"
+    description: "Draft and prove rules from the spec once the plan exists"
+  after_implement:
+    command: speckit.tribrach.check
+    optional: false
+    description: "Check the spec, its rules and the linked code agree after implementation"
+
+events:
+  post_tool_use:
+    command: speckit.tribrach.drift
+
+tags:
+  - "verification"
+  - "lean"
+  - "formal-methods"
+  - "drift"
+  - "ci-cd"

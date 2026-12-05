@@ -1,0 +1,20 @@
+import {{NAME}}
+import Tribrach.Evidence
+
+/-! Evidence for {{FEATURE}}: the proof, a claim per rule and a claim per
+spec requirement (`../spec.md`, or `TRIBRACH_SPEC`). The pull request check
+compares this report with the base branch's. -/
+
+open Tribrach Tribrach.Evidence
+
+def report (md : String) : Report where
+  title := "Evidence: {{FEATURE}}"
+  sections := [
+    { name := "Model"
+      claims := [Claim.ofProof "{{NAME}}.model" "Every operation keeps the feature's invariant." "{{NAME}}.preserves" {{NAME}}.preserves] },
+    { name := "Rules", claims := ofCards {{NAME}}.setup },
+    { name := "Spec", claims := ofSpec {{NAME}}.setup md }]
+
+def main (args : List String) : IO UInt32 := do
+  let path := (← IO.getEnv "TRIBRACH_SPEC").getD "../spec.md"
+  (report (← IO.FS.readFile path)).main args

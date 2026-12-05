@@ -1,0 +1,10 @@
+# Kept out of a project's .specify/extensions/tribrach/ on install.
+.github/
+tests/
+examples/
+action.yml
+CHANGELOG.md
+CLAUDE.md
+CONTRIBUTING.md
+__pycache__/
+*.pyc

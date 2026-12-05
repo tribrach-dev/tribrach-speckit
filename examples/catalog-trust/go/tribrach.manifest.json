@@ -1,0 +1,7 @@
+{"package": "catalog-trust",
+ "links":
+ [{"symbol": "example.com/catalogtrust.Trusted",
+   "stamp": "2ebf78c35a509cd7",
+   "owner": "tribrach.go",
+   "lean": "CatalogTrust.trusted"}],
+ "format": "tribrach.manifest.v1"}
