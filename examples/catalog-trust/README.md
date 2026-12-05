@@ -56,3 +56,15 @@ with `//tribrach:link`. Building the Lean project writes
 definition's stamp. `tribrach-vet` checks the function is pure and its
 stamp current; CI also changes the stamp and expects `TRG0201`, and the
 extension's tests expect `TRK0203` from the hook.
+
+## Every path applies the rule
+
+[go/catalog.go](go/catalog.go) marks `Catalog.Entries`, the function that
+returns every entry before trust is decided, `//tribrach:guard
+CatalogTrust.trusted`. `tribrach-vet` then checks that every function
+reading it reaches `Trusted`: `Downloadable` does. `Count` reads the
+entries only to count them, so it is marked `//tribrach:exempt
+CatalogTrust.trusted`, and `tribrach-go exemptions` lists it for review.
+CI removes the `Trusted` call from `Downloadable` and expects `TRG1201`:
+the shape of a second endpoint or search route that forgot the shared
+check.
