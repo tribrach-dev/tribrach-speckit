@@ -10,7 +10,7 @@ keeps them honest as the spec and the code change.
 ## What it does
 
 - **Rules from the spec.** `/speckit.tribrach.rules` writes a small model
-  of the feature and one rule per requirement (`FR-001`) or acceptance
+  of the feature and one rule per requirement (`FR-001`, `FR-010c`) or acceptance
   scenario (`US1-AS2`), proves the model keeps its invariant, and checks
   every rule over every situation reachable in a few steps.
 - **Questions, not guesses.** Two requirements that no outcome can satisfy

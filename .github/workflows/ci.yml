@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REV: d47c25de29bb4eb685ae94bdb4cff1dd58206109
+  CORE_REV: 87aeb822308ade999138df3cfb6e386b508a20f1
   TRIBRACH_GO_REV: c1b809e51c8ad8c2125ef2196fc4dca54a8e0484
   SPEC_KIT_REF: v1.4.8
 
