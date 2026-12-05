@@ -488,7 +488,9 @@ def git_show(root, ref, path):
     """A file's text at a git ref, or None when it didn't exist there."""
     rel = os.path.relpath(path, root)
     try:
-        out = subprocess.run(["git", "show", f"{ref}:{pathlib.Path(rel).as_posix()}"], cwd=root,
+        # "./" makes the path relative to root, not to the repository's top,
+        # so a Spec Kit project inside a larger repository reads the right file.
+        out = subprocess.run(["git", "show", f"{ref}:./{pathlib.Path(rel).as_posix()}"], cwd=root,
                              capture_output=True, check=True)
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
@@ -509,9 +511,19 @@ CHANGE_CLASSES = [
 ]
 
 
+class BaseUnreadable(Exception):
+    pass
+
+
 def changes(root, feat, base):
     """Requirements a change added, edited or removed since `base`, each with
-    what its rules record now."""
+    what its rules record now. Raises BaseUnreadable when git doesn't have
+    `base`, so a shallow checkout isn't read as a brand-new spec."""
+    try:
+        subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{base}^{{tree}}"], cwd=root,
+                       capture_output=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        raise BaseUnreadable(base)
     spec = feat / "spec.md"
     head = read_spec(spec.read_text(encoding="utf-8"))
     before_text = git_show(root, base, spec)
@@ -636,7 +648,12 @@ def main(argv):
     if cmd == "workflow":
         return workflow(root, force)
     if cmd == "changes" and len(rest) == 1 and base:
-        ch = changes(root, pathlib.Path(rest[0]).resolve(), base)
+        try:
+            ch = changes(root, pathlib.Path(rest[0]).resolve(), base)
+        except BaseUnreadable:
+            print(f"TRK0601 git has no commit or tree {base} (Tribrach.Spec.stamp is compared with the base's spec.md); "
+                  "fix: fetch the base, e.g. actions/checkout with fetch-depth: 0", file=sys.stderr)
+            return 3
         print(json.dumps(ch, indent=2, ensure_ascii=False)) if as_json else sys.stdout.write(render_changes(ch))
         return 1 if fail and any(c["attention"] for c in ch["changes"]) else 0
     print(__doc__)

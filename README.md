@@ -86,7 +86,7 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py check
 | TRK0301 | No spec.md to scaffold from |
 | TRK0401 | `lake` isn't installed |
 | TRK0501 | The action's feature has no spec.md or tribrach/ project |
-| TRK0601 | The action can't read spec.md at the base commit (check out with `fetch-depth: 0`) |
+| TRK0601 | git has no base commit to read spec.md from (check out with `fetch-depth: 0`) |
 | TRK0602 | With `spec-changes: fail`, a spec change needs a look |
 
 Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from

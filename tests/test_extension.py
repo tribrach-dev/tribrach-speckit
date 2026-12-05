@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -233,6 +233,28 @@ class SpecChanges(unittest.TestCase):
         spec.write_text("\n".join(l for l in spec.read_text().splitlines() if "**FR-003**" not in l) + "\n")
         self.assertEqual(self.classes(), {"FR-003a": "added-no-rule", "SC-001": "not-a-rule",
                                           "FR-003": "removed-rule-left"})
+
+    def test_project_inside_a_larger_repository(self):
+        # The Spec Kit project is a subdirectory of the git repository, as in
+        # this repository's own example: the base text is still found.
+        import subprocess
+        top = self.proj.parent / "outer"
+        shutil.copytree(self.proj, top / "examples" / "proj", ignore=shutil.ignore_patterns(".git"))
+        git = lambda *a: subprocess.run(["git", *a], cwd=top, check=True, capture_output=True)
+        git("init", "-q"); git("add", "-A")
+        git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "base")
+        proj = top / "examples" / "proj"
+        feat = proj / "specs" / "001-catalog-trust"
+        self.assertEqual(ts.changes(proj, feat, "HEAD")["changes"], [])
+        shutil.copy(feat / "spec.edited.md", feat / "spec.md")
+        self.assertEqual([c["id"] for c in ts.changes(proj, feat, "HEAD")["changes"]], ["FR-002"])
+
+    def test_unknown_base_is_an_error_not_a_new_spec(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = ts.main(["changes", str(self.feat), "--root", str(self.proj), "--base", "0" * 40])
+        self.assertEqual(code, 3)
+        self.assertIn("TRK0601", err.getvalue())
 
     def test_new_spec_lists_everything(self):
         ch = ts.changes(self.proj, self.feat, "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
