@@ -86,6 +86,8 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py check
 | TRK0301 | No spec.md to scaffold from |
 | TRK0401 | `lake` isn't installed |
 | TRK0501 | The action's feature has no spec.md or tribrach/ project |
+| TRK0601 | The action can't read spec.md at the base commit (check out with `fetch-depth: 0`) |
+| TRK0602 | With `spec-changes: fail`, a spec change needs a look |
 
 Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
 `lake exe cards`.
@@ -108,7 +110,28 @@ The action runs core's [`actions/pr-check`](https://github.com/tribrach-dev/trib
 on the feature's project (evidence report on the pull request and on its
 base, compared), adds the cards page to its comment, and annotates drift.
 The repository needs nothing else: the job installs Lean, and only needs
-`pull-requests: write` for the comment. Reviews of rule cards without Lean
+`pull-requests: write` for the comment.
+
+When a pull request changes `spec.md`, a second comment lists each
+requirement it added, changed or removed, with the before and after text
+and what its rules record now:
+
+| Listed as | Meaning |
+| --- | --- |
+| Changed; its rule was written from the old text | the rule may still be right: if the meaning is the same, record the new stamp (the comment gives it); if not, change the rule and its proof |
+| Removed; a rule still states it | the rule should go, or the requirement come back |
+| New; no rule states it yet | `/speckit.tribrach.rules` writes one, or declare it not a rule |
+| Changed; no rule states it | the same, for an edited requirement |
+| Changed; its rule was read again | fine: the rule records the new text |
+| New, with a rule / Added or changed; declared not a rule / Removed, with its rule | fine |
+
+Nothing blocks by default: `fail-on` defaults to `refuted` (a rule the
+evidence now refutes), and the spec changes comment only informs. Set
+`spec-changes: fail` to fail when one of the first four needs a look, and
+add `weaker` to `fail-on` to fail when evidence gets weaker, such as a
+requirement edited without its rule being read again.
+
+Reviews of rule cards without Lean
 go in `tribrach/rules.reviews.json` (`tribrach.rule-reviews.v1`); the cards
 then show who approved each rule and which approvals went stale.
 

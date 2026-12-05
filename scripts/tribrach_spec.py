@@ -12,6 +12,7 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py scaffold FEATURE_DIR [--force]
     tribrach_spec.py check [FEATURE_DIR ...] [--root DIR]
     tribrach_spec.py workflow [--root DIR] [--force]
+    tribrach_spec.py changes FEATURE_DIR --base REF [--root DIR] [--json] [--fail]
 
 Diagnostics use the TRK prefix and name the Lean definition, the reason and
 the fix.
@@ -469,16 +470,139 @@ def workflow(root, force=False):
     return 0
 
 
+# --- what a pull request changed in a spec ------------------------------------
+
+NOTRULES = re.compile(r"notRules\s*:?=\s*\[(.*?)\]", re.S)
+NOTRULE_ID = re.compile(r'\(\s*"([A-Z][A-Z0-9-]*[a-z]*)"\s*,')
+
+
+def declared_not_rules(proj):
+    ids = set()
+    for f in lean_files(proj):
+        for block in NOTRULES.findall(f.read_text(encoding="utf-8")):
+            ids |= set(NOTRULE_ID.findall(block))
+    return ids
+
+
+def git_show(root, ref, path):
+    """A file's text at a git ref, or None when it didn't exist there."""
+    rel = os.path.relpath(path, root)
+    try:
+        out = subprocess.run(["git", "show", f"{ref}:{pathlib.Path(rel).as_posix()}"], cwd=root,
+                             capture_output=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+    return out.stdout.decode("utf-8")
+
+
+# Classes, in the order the comment lists them. "attention" marks the ones a
+# person should look at; --fail (the action's opt-in blocking) fails on them.
+CHANGE_CLASSES = [
+    ("changed-not-reread", True, "Changed; its rule was written from the old text"),
+    ("removed-rule-left", True, "Removed; a rule still states it"),
+    ("added-no-rule", True, "New; no rule states it yet"),
+    ("changed-no-rule", True, "Changed; no rule states it"),
+    ("changed-reread", False, "Changed; its rule was read again (it records the new text)"),
+    ("added-ruled", False, "New, with a rule"),
+    ("not-a-rule", False, "Added or changed; declared not a rule"),
+    ("removed", False, "Removed, with its rule"),
+]
+
+
+def changes(root, feat, base):
+    """Requirements a change added, edited or removed since `base`, each with
+    what its rules record now."""
+    spec = feat / "spec.md"
+    head = read_spec(spec.read_text(encoding="utf-8"))
+    before_text = git_show(root, base, spec)
+    before = read_spec(before_text) if before_text is not None else []
+    b, h = {r["id"]: r for r in before}, {r["id"]: r for r in head}
+    refs = recorded_refs(feat / "tribrach")
+    by_id = {}
+    for ref in refs:
+        by_id.setdefault(ref["id"], []).append(ref)
+    nots = declared_not_rules(feat / "tribrach")
+    out = []
+    for rid in [r["id"] for r in head] + [r["id"] for r in before if r["id"] not in h]:
+        old, new = b.get(rid), h.get(rid)
+        if old and new and old["stamp"] == new["stamp"]:
+            continue
+        rules = by_id.get(rid, [])
+        lean = sorted({r["lean"] or os.path.relpath(r["file"], root) for r in rules})
+        if new is None:
+            cls = "removed-rule-left" if rules else "removed"
+        elif rid in nots and not rules:
+            cls = "not-a-rule"
+        elif old is None:
+            cls = "added-ruled" if any(r["stamp"] == new["stamp"] for r in rules) else "added-no-rule"
+        elif not rules:
+            cls = "changed-no-rule"
+        elif all(r["stamp"] == new["stamp"] for r in rules):
+            cls = "changed-reread"
+        else:
+            cls = "changed-not-reread"
+        out.append({"id": rid, "class": cls, "stamp": new["stamp"] if new else None,
+                    "before": old["text"] if old else None,
+                    "after": new["text"] if new else None, "rules": lean,
+                    "attention": dict((c, a) for c, a, _ in CHANGE_CLASSES)[cls]})
+    return {"format": "tribrach-speckit.spec-changes.v0", "feature": feat.name, "base": base,
+            "new_spec": before_text is None, "changes": out}
+
+
+def render_changes(ch, discuss_url=""):
+    """The pull request comment: one line per requirement, grouped by class."""
+    if not ch["changes"]:
+        return ""
+    lines = [f"<!-- tribrach-spec-changes:{ch['feature']} -->",
+             f"## Spec changes: {ch['feature']}", ""]
+    n = sum(1 for c in ch["changes"] if c["attention"])
+    total = len(ch["changes"])
+    lines.append(f"{total} requirement{'s' if total != 1 else ''} added, changed or removed"
+                 + (f"; {n} to look at." if n else "; every one is covered by a rule that was read against it."))
+    lines.append("")
+    for cls, _, title in CHANGE_CLASSES:
+        group = [c for c in ch["changes"] if c["class"] == cls]
+        if not group:
+            continue
+        lines.append(f"**{title}**")
+        lines.append("")
+        for c in group:
+            rules = f" (rule: {', '.join(f'`{r}`' for r in c['rules'])})" if c["rules"] else ""
+            lines.append(f"- **{c['id']}**{rules}")
+            if c["before"] is not None and c["after"] is not None:
+                lines.append(f"  - before: {normalize(c['before'])}")
+                lines.append(f"  - after: {normalize(c['after'])}")
+                if cls == "changed-not-reread":
+                    lines.append(f"  - if the meaning is the same, record `req \"{c['id']}\" \"{c['stamp']}\"` on the rule")
+            elif c["after"] is not None:
+                lines.append(f"  - {normalize(c['after'])}")
+            else:
+                lines.append(f"  - was: {normalize(c['before'])}")
+        lines.append("")
+    if n:
+        lines.append("A rule written from old text may still be right. If the meaning didn't change, record the new "
+                     "stamp on the rule; if it did, change the rule and its proof (`/speckit.tribrach.rules` does both). "
+                     "If a change needs a decision, discuss it in an issue and link it here.")
+        lines.append("")
+    lines.append("<sub>Tribrach for Spec Kit · not blocking unless the workflow sets `spec-changes: fail`</sub>")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
     args = list(argv)
     flag = lambda f: f in args and (args.remove(f) or True)
-    as_json, force, is_hook = flag("--json"), flag("--force"), flag("--hook")
+    as_json, force, is_hook, fail = flag("--json"), flag("--force"), flag("--hook"), flag("--fail")
     root = pathlib.Path.cwd()
     if "--root" in args:
         i = args.index("--root")
         root = pathlib.Path(args[i + 1])
         del args[i:i + 2]
     root = root.resolve()
+    base = None
+    if "--base" in args:
+        i = args.index("--base")
+        base = args[i + 1]
+        del args[i:i + 2]
     if not args:
         print(__doc__)
         return 2
@@ -511,6 +635,10 @@ def main(argv):
         return check(root, feats)
     if cmd == "workflow":
         return workflow(root, force)
+    if cmd == "changes" and len(rest) == 1 and base:
+        ch = changes(root, pathlib.Path(rest[0]).resolve(), base)
+        print(json.dumps(ch, indent=2, ensure_ascii=False)) if as_json else sys.stdout.write(render_changes(ch))
+        return 1 if fail and any(c["attention"] for c in ch["changes"]) else 0
     print(__doc__)
     return 2
 
