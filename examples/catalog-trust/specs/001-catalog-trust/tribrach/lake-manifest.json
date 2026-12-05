@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/tribrach-dev/tribrach",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "d47c25de29bb4eb685ae94bdb4cff1dd58206109",
+   "name": "tribrach",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "d47c25de29bb4eb685ae94bdb4cff1dd58206109",
+   "inherited": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«catalog-trust»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

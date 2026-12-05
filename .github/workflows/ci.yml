@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CORE_REV: d47c25de29bb4eb685ae94bdb4cff1dd58206109
+  TRIBRACH_GO_REV: c1b809e51c8ad8c2125ef2196fc4dca54a8e0484
+  SPEC_KIT_REF: v1.4.8
+
+jobs:
+  script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Core's spec conformance cases at the pinned commit
+        run: curl -sSfL -o "$RUNNER_TEMP/spec.json" "https://raw.githubusercontent.com/tribrach-dev/tribrach/$CORE_REV/tests/conformance/spec.json"
+      - name: Unit tests and conformance
+        env:
+          TRIBRACH_SPEC_CASES: ${{ runner.temp }}/spec.json
+        run: python -m unittest discover -s tests -v
+
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Build the catalogue trust rules (proofs) and check every page and negative case
+        working-directory: examples/catalog-trust/specs/001-catalog-trust/tribrach
+        run: |
+          lake build
+          ./check.sh
+      - name: The exported Go manifest is committed as built
+        run: git diff --exit-code -- examples/catalog-trust/go/tribrach.manifest.json
+      - name: Go code matches its Lean link (tribrach-vet), and a stale stamp fails
+        working-directory: examples/catalog-trust/go
+        run: |
+          go install "github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@$TRIBRACH_GO_REV"
+          go test ./...
+          go vet -vettool="$(go env GOPATH)/bin/tribrach-vet" ./...
+          tmp=$(mktemp -d)
+          cp -r . "$tmp/go"
+          sed -i 's/2ebf78c35a509cd7/0123456789abcdef/' "$tmp/go/trust.go"
+          if (cd "$tmp/go" && go vet -vettool="$(go env GOPATH)/bin/tribrach-vet" ./... 2> "$tmp/vet.txt"); then
+            echo "a stale stamp must fail tribrach-vet"; exit 1
+          fi
+          grep -q TRG0201 "$tmp/vet.txt"
+      - name: The extension's own check passes on the example
+        working-directory: examples/catalog-trust
+        run: python3 ../../scripts/tribrach_spec.py check
+
+  speckit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Spec Kit
+        run: pip install --quiet "git+https://github.com/github/spec-kit.git@$SPEC_KIT_REF"
+      - name: Install the extension into a new project and run its hook through Spec Kit
+        run: |
+          cd "$RUNNER_TEMP"
+          specify init demo --integration claude --script sh --ignore-agent-tools
+          cd demo
+          specify extension add --dev "$GITHUB_WORKSPACE"
+          specify extension list | grep -q "Tribrach"
+          for c in rules check drift ci; do test -f ".claude/skills/speckit-tribrach-$c/SKILL.md"; done
+          grep -q "speckit.tribrach.drift post_tool_use" .claude/settings.json
+          mkdir specs
+          cp -r "$GITHUB_WORKSPACE/examples/catalog-trust/specs/001-catalog-trust" specs/
+          payload='{"tool_name":"Edit","tool_input":{"file_path":"specs/001-catalog-trust/spec.md"}}'
+          out=$(echo "$payload" | python3 .specify/events.py speckit.tribrach.drift post_tool_use 60)
+          test -z "$out"
+          cp specs/001-catalog-trust/spec.edited.md specs/001-catalog-trust/spec.md
+          out=$(echo "$payload" | python3 .specify/events.py speckit.tribrach.drift post_tool_use 60)
+          echo "$out"
+          echo "$out" | grep -q 'TRK0101 FR-002'
+          python3 .specify/extensions/tribrach/scripts/tribrach_spec.py workflow
+          test -f .github/workflows/tribrach-spec.yml
+
+  spec-check:
+    # The action on this repository's own example: a sticky comment with a
+    # card per requirement on each pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./
+        with:
+          root: examples/catalog-trust
+          feature: examples/catalog-trust/specs/001-catalog-trust

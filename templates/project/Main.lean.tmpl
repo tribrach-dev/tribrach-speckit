@@ -1,0 +1,6 @@
+import {{NAME}}
+
+/-- `lake exe cards [--spec ../spec.md …]`, or `lake exe cards conflicts`. -/
+def main : List String → IO UInt32
+  | "conflicts" :: rest => {{NAME}}.setup.conflictMain "Rule conflicts: {{FEATURE}}" rest
+  | args => {{NAME}}.setup.main args
