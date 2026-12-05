@@ -10,7 +10,7 @@ permissions:
 
 env:
   CORE_REV: 87aeb822308ade999138df3cfb6e386b508a20f1
-  TRIBRACH_GO_REV: c1b809e51c8ad8c2125ef2196fc4dca54a8e0484
+  TRIBRACH_GO_REV: 37a28f8110e9d2ee27575582df288f0b0371a22b
   SPEC_KIT_REF: v1.4.8
 
 jobs:
@@ -59,6 +59,26 @@ jobs:
             echo "a stale stamp must fail tribrach-vet"; exit 1
           fi
           grep -q TRG0201 "$tmp/vet.txt"
+      - name: Every path that reads the catalogue applies the trust rule, and one that forgets fails
+        working-directory: examples/catalog-trust/go
+        run: |
+          go install "github.com/tribrach-dev/tribrach-go/cmd/tribrach-go@$TRIBRACH_GO_REV"
+          "$(go env GOPATH)/bin/tribrach-go" exemptions ./... | tee "$RUNNER_TEMP/exempt.txt"
+          grep -q "Catalog.Count is exempt from CatalogTrust.trusted" "$RUNNER_TEMP/exempt.txt"
+          tmp=$(mktemp -d)
+          cp -r . "$tmp/go"
+          python3 - "$tmp/go/catalog.go" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          s = p.read_text()
+          old = "\t\tif Trusted(e) {\n\t\t\tout = append(out, e)\n\t\t}"
+          assert old in s
+          p.write_text(s.replace(old, "\t\tout = append(out, e)"))
+          PY
+          if (cd "$tmp/go" && go vet -vettool="$(go env GOPATH)/bin/tribrach-vet" ./... 2> "$tmp/vet.txt"); then
+            echo "a path that skips the trust rule must fail tribrach-vet"; exit 1
+          fi
+          grep -q TRG1201 "$tmp/vet.txt"
       - name: The extension's own check passes on the example
         working-directory: examples/catalog-trust
         run: python3 ../../scripts/tribrach_spec.py check

@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -173,3 +173,90 @@ class Pins(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpecChanges(unittest.TestCase):
+    """The pull request comment when spec.md changes: positive and negative."""
+
+    def setUp(self):
+        import subprocess
+        self.proj = copy_example()
+        self.feat = self.proj / "specs" / "001-catalog-trust"
+        git = lambda *a: subprocess.run(["git", *a], cwd=self.proj, check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "base")
+
+    def edit(self, old, new):
+        spec = self.feat / "spec.md"
+        text = spec.read_text()
+        self.assertIn(old, text)
+        spec.write_text(text.replace(old, new))
+
+    def classes(self):
+        return {c["id"]: c["class"] for c in ts.changes(self.proj, self.feat, "HEAD")["changes"]}
+
+    def test_no_change_says_nothing(self):
+        ch = ts.changes(self.proj, self.feat, "HEAD")
+        self.assertEqual(ch["changes"], [])
+        self.assertEqual(ts.render_changes(ch), "")
+
+    def test_whitespace_only_is_no_change(self):
+        self.edit("matched the catalogue's.", "matched   the catalogue's.")
+        self.assertEqual(self.classes(), {})
+
+    def test_edit_without_reading_the_rule_needs_a_look(self):
+        shutil.copy(self.feat / "spec.edited.md", self.feat / "spec.md")
+        ch = ts.changes(self.proj, self.feat, "HEAD")
+        self.assertEqual([(c["id"], c["class"], c["rules"]) for c in ch["changes"]],
+                         [("FR-002", "changed-not-reread", ["CatalogTrust.checksumFirst"])])
+        md = ts.render_changes(ch)
+        self.assertIn('record `req "FR-002" "127900560e42f945"` on the rule', md)
+        self.assertTrue(md.startswith("<!-- tribrach-spec-changes:001-catalog-trust -->"))
+        with redirect_stdout(io.StringIO()):
+            code = ts.main(["changes", str(self.feat), "--root", str(self.proj), "--base", "HEAD", "--fail", "--json"])
+        self.assertEqual(code, 1)
+
+    def test_rule_read_again_is_fine(self):
+        shutil.copy(self.feat / "spec.edited.md", self.feat / "spec.md")
+        rules = self.feat / "tribrach" / "CatalogTrust.lean"
+        rules.write_text(rules.read_text().replace('req "FR-002" "bd7d948a6d169ed8"', 'req "FR-002" "127900560e42f945"'))
+        self.assertEqual(self.classes(), {"FR-002": "changed-reread"})
+        with redirect_stdout(io.StringIO()):
+            code = ts.main(["changes", str(self.feat), "--root", str(self.proj), "--base", "HEAD", "--fail"])
+        self.assertEqual(code, 0)
+
+    def test_added_removed_and_not_a_rule(self):
+        self.edit("- **FR-004**", "- **FR-003a**: System MUST log each refusal.\n- **FR-004**")
+        self.edit("installs in under 10 seconds", "installs in under 5 seconds")
+        spec = self.feat / "spec.md"
+        spec.write_text("\n".join(l for l in spec.read_text().splitlines() if "**FR-003**" not in l) + "\n")
+        self.assertEqual(self.classes(), {"FR-003a": "added-no-rule", "SC-001": "not-a-rule",
+                                          "FR-003": "removed-rule-left"})
+
+    def test_project_inside_a_larger_repository(self):
+        # The Spec Kit project is a subdirectory of the git repository, as in
+        # this repository's own example: the base text is still found.
+        import subprocess
+        top = self.proj.parent / "outer"
+        shutil.copytree(self.proj, top / "examples" / "proj", ignore=shutil.ignore_patterns(".git"))
+        git = lambda *a: subprocess.run(["git", *a], cwd=top, check=True, capture_output=True)
+        git("init", "-q"); git("add", "-A")
+        git("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "base")
+        proj = top / "examples" / "proj"
+        feat = proj / "specs" / "001-catalog-trust"
+        self.assertEqual(ts.changes(proj, feat, "HEAD")["changes"], [])
+        shutil.copy(feat / "spec.edited.md", feat / "spec.md")
+        self.assertEqual([c["id"] for c in ts.changes(proj, feat, "HEAD")["changes"]], ["FR-002"])
+
+    def test_unknown_base_is_an_error_not_a_new_spec(self):
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = ts.main(["changes", str(self.feat), "--root", str(self.proj), "--base", "0" * 40])
+        self.assertEqual(code, 3)
+        self.assertIn("TRK0601", err.getvalue())
+
+    def test_new_spec_lists_everything(self):
+        ch = ts.changes(self.proj, self.feat, "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+        self.assertTrue(ch["new_spec"])
+        self.assertEqual(len(ch["changes"]), 10)

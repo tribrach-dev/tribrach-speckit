@@ -18,3 +18,13 @@ func TestTrusted(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadableAppliesTrust(t *testing.T) {
+	c := &Catalog{entries: []Entry{{Pinned: true, Readable: true}, {Pinned: false, Readable: true}, {Pinned: true, Readable: false}}}
+	if got := len(c.Downloadable()); got != 1 {
+		t.Errorf("downloadable = %d, want 1", got)
+	}
+	if c.Count() != 3 {
+		t.Errorf("count = %d, want 3", c.Count())
+	}
+}

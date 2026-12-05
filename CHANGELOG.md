@@ -13,8 +13,16 @@
 - A GitHub Action and `/speckit.tribrach.ci`: a card per requirement as a
   sticky pull request comment, with annotations, through core's
   `actions/pr-check`.
+- A second pull request comment when `spec.md` changes: each requirement
+  added, changed or removed, with before and after text and what its rules
+  record; not blocking unless `spec-changes: fail`. `fail-on` now defaults
+  to `refuted` only, so a spec edit doesn't block a pull request by default.
 - Requirement ids may carry a lower-case suffix (`FR-010c`), as Spec Kit
   specs use for requirements inserted between numbered ones.
+- Every path applies the rule: the example guards the function that
+  reads every catalogue entry (`//tribrach:guard`), so a new path that
+  forgets the trust check fails `tribrach-vet` with `TRG1201`; exempt
+  paths are listed by `tribrach-go exemptions`.
 - Example: an extension catalogue's trust rules (pinned downloads, checksum
   before trust, fail closed on unreadable provenance), with drift and
   contradiction as negative cases and a Go link.

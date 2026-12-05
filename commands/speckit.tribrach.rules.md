@@ -111,6 +111,15 @@ requirements to start with).
    `//tribrach:link <LeanName>` (see tribrach-go and tribrach-swift). Their
    checks then catch the code and the proved model parting ways.
 
+   When a rule is about who may see or use some data (scopes, quarantine,
+   redaction) and the code applies it through one shared predicate, also
+   mark the function that returns the data `//tribrach:guard <LeanName>`.
+   tribrach-vet then fails any path that reads the data without reaching
+   the linked predicate (TRG1201): a second endpoint, a search route or an
+   event stream that forgot it. A path that skips the rule on purpose is
+   marked `//tribrach:exempt <LeanName>` with the reason in a comment, and
+   `tribrach-go exemptions` lists them for review.
+
 9. Report: how many requirements are rules, how many are declared not
    rules (with why), what was proved and what was checked by search, and
    the questions from step 7. Suggest `__SPECKIT_COMMAND_TRIBRACH_CI__` to

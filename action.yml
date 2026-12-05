@@ -11,7 +11,10 @@
 #   their examples, review status and what the spec doesn't say;
 # - annotates each requirement that changed since its rule was written, and
 #   each Go or Swift function whose Lean definition changed since it was
-#   checked, on the line that records the old stamp.
+#   checked, on the line that records the old stamp;
+# - when the pull request changes spec.md, keeps a second comment listing
+#   each requirement added, changed or removed, with what its rules record
+#   (not blocking unless spec-changes is "fail").
 #
 #   on: pull_request
 #   permissions:
@@ -50,8 +53,14 @@ inputs:
     description: A rule reviews file (tribrach.rule-reviews.v1), relative to the feature's tribrach/ folder. Used when it exists.
     default: rules.reviews.json
   fail-on:
-    description: Evidence changes that fail the check (see core's pr-check).
-    default: weaker,refuted
+    description: Evidence changes that fail the check (see core's pr-check). The default fails only when a rule is refuted; add "weaker" to also fail when a requirement changes without its rule being read again.
+    default: refuted
+  spec-changes:
+    description: When the pull request changes spec.md, "comment" lists the requirements it added, changed or removed in a comment; "fail" also fails the check when one needs a look (a rule written from old text, a new requirement with no rule, a removed one a rule still states); "off" does neither.
+    default: comment
+  base:
+    description: The git ref to compare spec.md with. Needs the history (actions/checkout with fetch-depth 0).
+    default: ${{ github.event.pull_request.base.sha }}
   comment:
     description: Post or update the pull request comment ("true" or "false").
     default: "true"
@@ -103,6 +112,36 @@ runs:
                 msg = f"{f['code']} {f['reason']}; fix: {f['fix']}".replace("%", "%25").replace("\n", "%0A")
                 print(f"::error file={os.path.normpath(os.path.join(root, f['file']))},line={f['line']},title=Spec drift::{msg}")
         PY
+    - name: List spec changes
+      id: changes
+      if: inputs.spec-changes != 'off' && inputs.base != ''
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/scripts/tribrach_spec.py
+        ROOT: ${{ inputs.root }}
+        FEATURE: ${{ inputs.feature }}
+        BASE: ${{ inputs.base }}
+        MODE: ${{ inputs.spec-changes }}
+        COMMENT: ${{ inputs.comment }}
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        out="$RUNNER_TEMP/spec-changes.md"
+        status=0
+        python3 "$SCRIPT" changes "$FEATURE" --root "$ROOT" --base "$BASE" --fail > "$out" || status=$?
+        if [ "$status" -gt 1 ]; then echo "::error::TRK0601 can't compare $FEATURE/spec.md with $BASE; fix: check out with fetch-depth: 0"; exit 1; fi
+        echo "attention=$status" >> "$GITHUB_OUTPUT"
+        [ -s "$out" ] && cat "$out" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$COMMENT" != "true" ] || [ -z "$PR" ]; then exit 0; fi
+        marker="<!-- tribrach-spec-changes:$(basename "${FEATURE%/}") -->"
+        id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+        if [ -s "$out" ]; then
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$out" > /dev/null
+          else gh api "repos/$REPO/issues/$PR/comments" -F body=@"$out" > /dev/null; fi
+        elif [ -n "$id" ]; then
+          gh api -X DELETE "repos/$REPO/issues/comments/$id" > /dev/null
+        fi
     - name: Compare evidence with the base and comment
       id: check
       uses: tribrach-dev/tribrach/actions/pr-check@87aeb822308ade999138df3cfb6e386b508a20f1
@@ -113,3 +152,9 @@ runs:
         fail-on: ${{ inputs.fail-on }}
         comment: ${{ inputs.comment }}
         token: ${{ inputs.token }}
+    - name: Fail on spec changes that need a look
+      if: inputs.spec-changes == 'fail' && steps.changes.outputs.attention == '1'
+      shell: bash
+      run: |
+        echo "::error::TRK0602 spec.md changed requirements that need a look (see the Spec changes comment); fix: read each rule against the new text and record its stamp, or write the missing rule"
+        exit 1
