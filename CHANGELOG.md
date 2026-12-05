@@ -19,6 +19,10 @@
   to `refuted` only, so a spec edit doesn't block a pull request by default.
 - Requirement ids may carry a lower-case suffix (`FR-010c`), as Spec Kit
   specs use for requirements inserted between numbered ones.
+- Every path applies the rule: the example guards the function that
+  reads every catalogue entry (`//tribrach:guard`), so a new path that
+  forgets the trust check fails `tribrach-vet` with `TRG1201`; exempt
+  paths are listed by `tribrach-go exemptions`.
 - Example: an extension catalogue's trust rules (pinned downloads, checksum
   before trust, fail closed on unreadable provenance), with drift and
   contradiction as negative cases and a Go link.
