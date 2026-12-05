@@ -105,7 +105,7 @@ runs:
         PY
     - name: Compare evidence with the base and comment
       id: check
-      uses: tribrach-dev/tribrach/actions/pr-check@d47c25de29bb4eb685ae94bdb4cff1dd58206109
+      uses: tribrach-dev/tribrach/actions/pr-check@87aeb822308ade999138df3cfb6e386b508a20f1
       with:
         project: ${{ steps.find.outputs.project }}
         cards: ${{ steps.find.outputs.cards }}

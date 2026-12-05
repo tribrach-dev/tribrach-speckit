@@ -87,6 +87,17 @@ class Drift(unittest.TestCase):
         spec.write_text("\n".join(l for l in spec.read_text().splitlines() if "**FR-004**" not in l))
         self.assertEqual([(f["code"], f["id"]) for f in ts.drift(proj)], [("TRK0102", "FR-004")])
 
+    def test_suffixed_id_drifts(self):
+        proj = copy_example()
+        feat = proj / "specs" / "001-catalog-trust"
+        spec = feat / "spec.md"
+        spec.write_text(spec.read_text().replace(
+            "- **FR-004**", "- **FR-003a**: System MUST log each refusal.\n- **FR-004**"))
+        rules = feat / "tribrach" / "CatalogTrust.lean"
+        rules.write_text(rules.read_text().replace(
+            'req "FR-003" "5b45ae0a27443110"', 'req "FR-003" "5b45ae0a27443110", req "FR-003a" "0000000000000000"'))
+        self.assertEqual([(f["code"], f["id"]) for f in ts.drift(proj)], [("TRK0101", "FR-003a")])
+
     def test_scaffold_listing_is_not_a_ref(self):
         proj = copy_example()
         feat = proj / "specs" / "002-new"

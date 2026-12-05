@@ -4,7 +4,7 @@ defaultTargets = ["CatalogTrust", "Export", "cards", "report"]
 [[require]]
 name = "tribrach"
 git = "https://github.com/tribrach-dev/tribrach"
-rev = "d47c25de29bb4eb685ae94bdb4cff1dd58206109"
+rev = "87aeb822308ade999138df3cfb6e386b508a20f1"
 
 [[lean_lib]]
 name = "CatalogTrust"

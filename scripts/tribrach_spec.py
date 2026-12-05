@@ -28,7 +28,7 @@ import sys
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "d47c25de29bb4eb685ae94bdb4cff1dd58206109"
+CORE_REV = "87aeb822308ade999138df3cfb6e386b508a20f1"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.1.0"
 
@@ -62,8 +62,8 @@ def _digit(c):
 
 def is_id(s):
     parts = s.split("-")
-    return (len(parts) >= 2 and all(p and all(_upper(c) or _digit(c) for c in p) for p in parts)
-            and _upper(s[0]) and all(_digit(c) for c in parts[-1]))
+    return (len(parts) >= 2 and all(p and all(_upper(c) or _digit(c) for c in p) for p in parts[:-1])
+            and _upper(s[0]) and re.fullmatch(r"[0-9]+[a-z]*", parts[-1]) is not None)
 
 
 def _requirement_line(t):
@@ -175,7 +175,7 @@ def check_refs(reqs, rules, not_rules, path):
 
 # --- finding features and the stamps their rules record ----------------------
 
-REF = re.compile(r'req\s+"([A-Z][A-Z0-9-]*)"\s+"([0-9a-f]{16})"')
+REF = re.compile(r'req\s+"([A-Z][A-Z0-9-]*[a-z]*)"\s+"([0-9a-f]{16})"')
 DEF = re.compile(r"^\s*(?:private\s+|protected\s+)?(?:def|abbrev|theorem)\s+([A-Za-z_][A-Za-z0-9_.']*)")
 NAMESPACE = re.compile(r"^\s*namespace\s+(\S+)")
 
