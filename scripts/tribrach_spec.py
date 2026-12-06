@@ -14,6 +14,7 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py workflow [--root DIR] [--force]
     tribrach_spec.py languages [--root DIR] [--json]
     tribrach_spec.py paths [--root DIR] [--json]
+    tribrach_spec.py pins
     tribrach_spec.py guards CALLS.json ... [--json]
     tribrach_spec.py changes FEATURE_DIR --base REF [--root DIR] [--json] [--fail]
 
@@ -29,14 +30,19 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
 CORE_REV = "55c677a32ead250f21ca48e8e4a4dce36e48c41c"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
-ACTION_REF = "tribrach-dev/tribrach-speckit@v0.1.0"
+ACTION_REF = "tribrach-dev/tribrach-speckit@v0.2.0"
+# The every-path check in CI (paths/action.yml at the same tag).
+PATHS_ACTION_REF = ACTION_REF.replace("@", "/paths@")
 # The tribrach-go commit whose tribrach-vet checks Go (every-path, links).
-TRIBRACH_GO_REV = "37a28f8110e9d2ee27575582df288f0b0371a22b"
+TRIBRACH_GO_REV = "bdf15a66eaa134868ad02b7302a68a4f7e776c92"
+# The tribrach-rust commit whose `tribrach-rust calls` extracts Rust.
+TRIBRACH_RUST_REV = "d989d55d5ea6a6c161cc34928c8e12b40e31e2d8"
 
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATES = HERE.parent / "templates"
@@ -460,7 +466,7 @@ def workflow(root, force=False):
         return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
     text = ((TEMPLATES / "workflow.yml").read_text(encoding="utf-8")
-            .replace("{{ACTION_REF}}", ACTION_REF).replace("{{TRIBRACH_GO_REV}}", TRIBRACH_GO_REV))
+            .replace("{{ACTION_REF}}", ACTION_REF).replace("{{PATHS_ACTION_REF}}", PATHS_ACTION_REF))
     dst.write_text(text, encoding="utf-8")
     print(f"wrote {os.path.relpath(dst, root)}: a card per spec requirement and the every-path check on every pull request")
     return 0
@@ -625,9 +631,20 @@ LANG_MARKERS = [
     ("swift", lambda d: (d / "Package.swift").exists()),
 ]
 ALWAYS_SKIP = {".git", ".specify", ".lake", "node_modules", "vendor", ".build", "target", "dist", ".venv", "venv"}
-# Extractors writing tribrach.calls.v1, by language: (command, install hint).
-# Go is checked by tribrach-vet itself.
-EXTRACTORS = {}
+# Extractors writing tribrach.calls.v1, by language: the command, its
+# arguments for an output file (run in the project's folder) and how to
+# install the pinned version. Go is checked by tribrach-vet itself.
+EXTRACTORS = {
+    "rust": ("tribrach-rust", lambda out: ["calls", "--crate", ".", "--out", out],
+             f"cargo install --locked --git https://github.com/tribrach-dev/tribrach-rust "
+             f"--rev {TRIBRACH_RUST_REV} tribrach-rust"),
+}
+GO_INSTALL = f"go install github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@{TRIBRACH_GO_REV}"
+
+
+def pins():
+    """The pinned checkers, as `name=value` lines for a workflow's outputs."""
+    return {"core": CORE_REV, "go": TRIBRACH_GO_REV, "rust": TRIBRACH_RUST_REV}
 
 
 def _package_has_typescript(p):
@@ -729,28 +746,46 @@ def paths(root, as_json=False, strict=True):
             if lang == "go":
                 vet = shutil.which("tribrach-vet")
                 if vet is None:
-                    msg = (f"{rel} (Go) has Tribrach annotations and tribrach-vet isn't on PATH; fix: go install "
-                           f"github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@{TRIBRACH_GO_REV}")
-                    if strict:
-                        print("TRK0706 " + msg, file=sys.stderr)
-                        status = max(status, 2)
-                    else:
-                        print("note: " + msg)
+                    status = max(status, _missing(rel, "Go", "tribrach-vet", GO_INSTALL, strict))
                     continue
-                status = max(status, 1 if run(["go", "vet", f"-vettool={vet}", "./..."], folder) else 0)
+                if run(["go", "vet", f"-vettool={vet}", "./..."], folder):
+                    status = max(status, 1)
+                    continue
+                _go_warnings(vet, folder)
                 continue
             ex = EXTRACTORS.get(lang)
-            if ex is None or shutil.which(ex[0]) is None:
+            if ex is None:
                 print(f"note: {rel} ({lang}) has Tribrach annotations; its extractor isn't available yet, so the "
                       f"every-path check doesn't run there")
                 continue
-            out = root / ".tribrach" / f"calls-{lang}-{rel.replace('/', '_')}.json"
-            out.parent.mkdir(parents=True, exist_ok=True)
-            if run([ex[0], "--out", str(out), "."], folder) != 0:
+            if shutil.which(ex[0]) is None:
+                status = max(status, _missing(rel, lang, ex[0], ex[2], strict))
+                continue
+            out = pathlib.Path(tempfile.mkdtemp(prefix="tribrach-")) / f"calls-{lang}.json"
+            if run([ex[0], *ex[1](str(out))], folder) != 0:
                 status = max(status, 2)
                 continue
             status = max(status, guards([out], as_json))
     return status
+
+
+def _missing(rel, lang, tool, install, strict):
+    msg = f"{rel} ({lang}) has Tribrach annotations and {tool} isn't on PATH; fix: {install}"
+    if strict:
+        print("TRK0706 " + msg, file=sys.stderr)
+        return 2
+    print("note: " + msg)
+    return 0
+
+
+def _go_warnings(vet, folder):
+    """An exemption that excuses nothing is a warning (TRK0703 elsewhere);
+    vet has no warnings, so tribrach-vet reports it only when asked."""
+    out = subprocess.run(["go", "vet", f"-vettool={vet}", "-unused-exemptions", "./..."], cwd=folder,
+                         capture_output=True, text=True)
+    for line in out.stderr.splitlines():
+        if "TRG1203" in line:
+            print("warning: " + line.strip())
 
 # --- what a pull request changed in a spec ------------------------------------
 
@@ -933,6 +968,9 @@ def main(argv):
         return 0
     if cmd == "paths" and not rest:
         return paths(root, as_json)
+    if cmd == "pins" and not rest:
+        print("\n".join(f"{k}={v}" for k, v in pins().items()))
+        return 0
     if cmd == "guards" and rest:
         return guards(rest, as_json)
     if cmd == "workflow":

@@ -42,19 +42,10 @@ jobs:
 
   every-path:
     # One rule, every path: each function that reads data a rule guards
-    # (tribrach:guard) must apply the rule's check. Languages come from the
-    # project's files or .specify/extensions/tribrach/tribrach-config.yml.
+    # (tribrach:guard) must apply the rule's check. The action finds the
+    # languages (or reads .specify/extensions/tribrach/tribrach-config.yml),
+    # installs each one's pinned checker, caches it, and runs them.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - id: langs
-        run: echo "list=$(python3 .specify/extensions/tribrach/scripts/tribrach_spec.py languages --json | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
-      - if: contains(steps.langs.outputs.list, 'go')
-        uses: actions/setup-go@v5
-        with:
-          go-version: stable
-      - if: contains(steps.langs.outputs.list, 'go')
-        run: |
-          go install github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@{{TRIBRACH_GO_REV}}
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: python3 .specify/extensions/tribrach/scripts/tribrach_spec.py paths
+      - uses: {{PATHS_ACTION_REF}}

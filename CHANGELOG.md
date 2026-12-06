@@ -10,6 +10,18 @@
 - `tribrach-config.yml` (scaffolded on install) picks languages, turns the
   check off and skips folders.
 - Installs also leave out `docs/` and the community files.
+- Rust: `paths` runs `tribrach-rust calls` (pinned) and checks its call
+  graph; the example gains a Rust crate with a CI negative.
+- The `every-path` job is now one step, `tribrach-dev/tribrach-speckit/paths`:
+  a composite action that installs the pinned Go and Rust checkers for the
+  detected languages, caches them, and doesn't need `.specify/` committed.
+  `tribrach_spec.py pins` prints the pins.
+- An exemption that excuses nothing is a warning in every language (Go
+  through `tribrach-vet -unused-exemptions`), never a failure.
+- A missing checker for an annotated language fails in CI (TRK0706) and is a
+  note locally; generated call graphs go to a temporary folder.
+- README: installing only copies files; the extension takes effect in the
+  pull request that commits them.
 
 ## 0.1.0 (2026-12-06)
 

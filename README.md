@@ -45,6 +45,12 @@ It needs Python 3 (as Spec Kit does) and, to build rules,
 [elan](https://github.com/leanprover/elan): the first build downloads Lean
 and Tribrach.
 
+Installing only copies files into `.specify/`; nothing runs on GitHub yet.
+The extension takes effect through a pull request: commit `.specify/` and
+the workflow `/speckit.tribrach.ci` writes, and that first pull request is
+where the cards and the every-path check run for the first time. Nothing
+opens that pull request for you.
+
 ## Commands and hooks
 
 | Command | When | What |
@@ -188,11 +194,25 @@ skip: [legacy/]
 | Language | Checked by | Status |
 | --- | --- | --- |
 | Go | `tribrach-vet` (TRG1201-1203), whole program | Available |
-| TypeScript, Python, Rust, Swift | an extractor writing core's `tribrach.calls.v1` call graph, then `guards` (TRK0701-0705) | `guards` is ready; the extractors are coming, and until then `paths` notes annotated code it can't check yet |
+| Rust | `tribrach-rust calls` writes core's `tribrach.calls.v1` call graph, then `guards` (TRK0701-0705) | Available |
+| TypeScript, Python, Swift | an extractor writing `tribrach.calls.v1`, then `guards` | Coming; until then `paths` notes annotated code it can't check yet |
 
-Python writes the same annotations after `#`. `/speckit.tribrach.ci`
-adds an `every-path` job to the workflow that installs what the detected
-languages need and runs `paths`.
+Python writes the same annotations after `#`. An exemption that excuses
+nothing is a warning in every language, never a failure.
+
+In CI, the `every-path` job `/speckit.tribrach.ci` writes is one step:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: tribrach-dev/tribrach-speckit/paths@v0.2.0
+```
+
+The [paths action](paths/action.yml) finds the languages, installs only the
+checkers they need at the commits this release pins (`tribrach_spec.py
+pins`), caches them by that commit, and runs `paths`. It carries its own
+copy of the script, so it works whether or not `.specify/` is committed.
+A language with annotations whose checker is missing fails in CI
+(TRK0706) and is a note locally.
 
 ## Example: an extension catalogue's trust rules
 
@@ -202,8 +222,9 @@ an archive is trusted only after its checksum matched, and an entry whose
 provenance can't be read is refused (fail closed). The model is proved;
 nine requirements and scenarios are rules, one speed target is declared not
 a rule. Negative cases: a loosened requirement (drift), a requirement that
-contradicts checksum-first (conflict), four seeded bugs, and a Go function
-whose stamp went stale. The search also answers a question the spec leaves
+contradicts checksum-first (conflict), four seeded bugs, a Go function
+whose stamp went stale, and in both Go and Rust a path that reads the
+catalogue without the trust check. The search also answers a question the spec leaves
 open. See its README.
 
 ## License

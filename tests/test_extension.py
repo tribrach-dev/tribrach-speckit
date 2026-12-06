@@ -156,6 +156,65 @@ class Links(unittest.TestCase):
         self.assertEqual([f["code"] for f in ts.link_findings(proj, [go])], ["TRK0202"])
 
 
+class GoWarnings(unittest.TestCase):
+    """An exemption that excuses nothing is a warning, not a failure."""
+
+    @unittest.skipUnless(shutil.which("tribrach-vet") and shutil.which("go"), "tribrach-vet isn't installed")
+    def test_unused_exemption_warns(self):
+        proj = copy_example()
+        shutil.rmtree(proj / "rust")
+        src = proj / "go" / "catalog.go"
+        src.write_text(src.read_text() + "\n// Size reads nothing guarded.\n//\n"
+                       "//tribrach:exempt CatalogTrust.trusted\nfunc Size() int { return 0 }\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ts.paths(proj), 0)
+        self.assertIn("warning:", out.getvalue())
+        self.assertIn("TRG1203 Size", out.getvalue())
+
+
+@unittest.skipUnless(shutil.which("tribrach-rust"), "tribrach-rust isn't installed (CI installs it)")
+class RustPaths(unittest.TestCase):
+    """`paths` on the example's Rust code: clean, then one path forgets."""
+
+    def test_positive_then_negative(self):
+        proj = copy_example()
+        shutil.rmtree(proj / "go")  # GoPaths checks it
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ts.paths(proj), 0, out.getvalue())
+        src = proj / "rust" / "src" / "lib.rs"
+        text = src.read_text()
+        self.assertIn("filter(|e| trusted(e))", text)
+        src.write_text(text.replace("filter(|e| trusted(e))", "filter(|_| true)"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ts.paths(proj), 1)
+        self.assertIn("TRK0701", out.getvalue())
+        self.assertIn("Catalog::downloadable", out.getvalue())
+
+
+class MissingChecker(unittest.TestCase):
+    """A language with annotations and a known checker that isn't installed:
+    TRK0706 in CI (strict), a note locally."""
+
+    def test_strict_and_local(self):
+        proj = copy_example()
+        shutil.rmtree(proj / "go")
+        old = ts.EXTRACTORS["rust"]
+        ts.EXTRACTORS["rust"] = ("tribrach-rust-not-installed", old[1], old[2])
+        try:
+            err, out = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(ts.paths(proj), 2)
+                self.assertEqual(ts.paths(proj, strict=False), 0)
+            self.assertIn("TRK0706", err.getvalue())
+            self.assertIn(ts.TRIBRACH_RUST_REV, err.getvalue())
+            self.assertIn("note:", out.getvalue())
+        finally:
+            ts.EXTRACTORS["rust"] = old
+
+
 class Pins(unittest.TestCase):
     """The scaffold, the example and the action pin one core commit."""
 
@@ -166,9 +225,26 @@ class Pins(unittest.TestCase):
         self.assertIn(f"tribrach-dev/tribrach/actions/pr-check@{ts.CORE_REV}", action)
         self.assertEqual((FEATURE / "tribrach" / "lean-toolchain").read_text().strip(), ts.LEAN_TOOLCHAIN)
 
-    def test_one_tribrach_go_commit(self):
+    def test_one_tribrach_go_and_rust_commit(self):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         self.assertIn(f"TRIBRACH_GO_REV: {ts.TRIBRACH_GO_REV}", ci)
+        self.assertIn(f"TRIBRACH_RUST_REV: {ts.TRIBRACH_RUST_REV}", ci)
+
+    def test_paths_action_reads_the_pins(self):
+        # The action takes its pins from the script, so they can't disagree.
+        action = (ROOT / "paths" / "action.yml").read_text()
+        self.assertIn('"$script" pins', action)
+        self.assertIn("steps.find.outputs.go", action)
+        self.assertIn("steps.find.outputs.rust", action)
+        self.assertEqual(ts.pins()["go"], ts.TRIBRACH_GO_REV)
+
+    def test_workflow_uses_the_paths_action_at_this_tag(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        with redirect_stdout(io.StringIO()):
+            ts.workflow(d)
+        wf = (d / ".github" / "workflows" / "tribrach-spec.yml").read_text()
+        self.assertIn(f"uses: {ts.PATHS_ACTION_REF}", wf)
+        self.assertNotIn("{{", wf.replace("${{", ""))
 
     def test_manifest_version_matches_action_tag(self):
         version = re.search(r'^  version: "([0-9.]+)"', (ROOT / "extension.yml").read_text(), re.M).group(1)
@@ -381,6 +457,7 @@ class GoPaths(unittest.TestCase):
 
     def test_positive_then_negative(self):
         proj = copy_example()
+        shutil.rmtree(proj / "rust")  # RustPaths checks it
         with redirect_stdout(io.StringIO()):
             self.assertEqual(ts.paths(proj), 0)
         src = proj / "go" / "catalog.go"

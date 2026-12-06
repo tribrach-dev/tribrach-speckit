@@ -10,7 +10,8 @@ permissions:
 
 env:
   CORE_REV: 55c677a32ead250f21ca48e8e4a4dce36e48c41c
-  TRIBRACH_GO_REV: 37a28f8110e9d2ee27575582df288f0b0371a22b
+  TRIBRACH_GO_REV: bdf15a66eaa134868ad02b7302a68a4f7e776c92
+  TRIBRACH_RUST_REV: d989d55d5ea6a6c161cc34928c8e12b40e31e2d8
   SPEC_KIT_REF: v1.4.8
 
 jobs:
@@ -88,15 +89,48 @@ jobs:
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           export PATH="$PATH:$(go env GOPATH)/bin"
-          python3 scripts/tribrach_spec.py paths --root examples/catalog-trust
+          rm -rf "$RUNNER_TEMP/go-only" && cp -r examples/catalog-trust "$RUNNER_TEMP/go-only" && rm -rf "$RUNNER_TEMP/go-only/rust"
+          python3 scripts/tribrach_spec.py paths --root "$RUNNER_TEMP/go-only"
           # The negative half prints TRG1201 on purpose; keep it out of the log's annotations.
-          if ! python3 -m unittest discover -s tests -k GoPaths -v > "$RUNNER_TEMP/gopaths.txt" 2>&1; then
+          if ! python3 -m unittest discover -s tests -k GoPaths -k GoWarnings -v > "$RUNNER_TEMP/gopaths.txt" 2>&1; then
             cat "$RUNNER_TEMP/gopaths.txt"; exit 1
           fi
-          grep -q "^Ran 1 test" "$RUNNER_TEMP/gopaths.txt"
+          grep -q "^Ran 2 tests" "$RUNNER_TEMP/gopaths.txt"
+          ! grep -q "skipped" "$RUNNER_TEMP/gopaths.txt"
       - name: The extension's own check passes on the example
         working-directory: examples/catalog-trust
         run: python3 ../../scripts/tribrach_spec.py check
+
+  paths-action:
+    # The composite action the generated workflow uses: it installs the
+    # pinned Go and Rust checkers (cached) and runs them on the example.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every path applies the rule, in Go and Rust
+        uses: ./paths
+        with:
+          root: examples/catalog-trust
+      - name: The checkers it installed are the pinned ones
+        run: |
+          command -v tribrach-vet tribrach-rust
+          python3 -m unittest discover -s tests -k RustPaths -v > "$RUNNER_TEMP/rustpaths.txt" 2>&1 \
+            || { cat "$RUNNER_TEMP/rustpaths.txt"; exit 1; }
+          grep -q "^Ran 1 test" "$RUNNER_TEMP/rustpaths.txt"
+      - name: A Rust path that forgets the trust rule (expected failure follows)
+        run: |
+          cp -r examples/catalog-trust "$RUNNER_TEMP/forgets"
+          sed -i 's/filter(|e| trusted(e))/filter(|_| true)/' "$RUNNER_TEMP/forgets/rust/src/lib.rs"
+          grep -q "filter(|_| true)" "$RUNNER_TEMP/forgets/rust/src/lib.rs"
+      - id: forgets
+        continue-on-error: true
+        uses: ./paths
+        with:
+          root: ${{ runner.temp }}/forgets
+      - name: ...and the action failed on it
+        if: steps.forgets.outcome != 'failure'
+        run: |
+          echo "the paths action must fail when a path skips the rule"; exit 1
 
   speckit:
     runs-on: ubuntu-latest
@@ -127,7 +161,7 @@ jobs:
           echo "$out" | grep -q 'TRK0101 FR-002'
           python3 .specify/extensions/tribrach/scripts/tribrach_spec.py workflow
           test -f .github/workflows/tribrach-spec.yml
-          grep -q "tribrach_spec.py paths" .github/workflows/tribrach-spec.yml
+          grep -q "uses: tribrach-dev/tribrach-speckit/paths@" .github/workflows/tribrach-spec.yml
           test ! -e .specify/extensions/tribrach/tests
           test ! -e .specify/extensions/tribrach/examples
           test -f .specify/extensions/tribrach/templates/tribrach-config.template.yml
