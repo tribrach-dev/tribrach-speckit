@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- The every-path check for any language: `guards` reads core's
+  `tribrach.calls.v1` call graphs (TRK0701-0705, core's conformance cases);
+  `paths` runs it per detected language (Go through `tribrach-vet`);
+  `languages` lists what was detected. The generated workflow gains an
+  `every-path` job, so Go projects get `tribrach-vet` in CI.
+- `tribrach-config.yml` (scaffolded on install) picks languages, turns the
+  check off and skips folders.
+- `.extensionignore`: an install copies only the commands, script and
+  templates.
+
 ## 0.1.0 (2026-12-06)
 
 - `/speckit.tribrach.rules`: proved Lean rules from a spec's requirements

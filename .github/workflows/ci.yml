@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REV: 87aeb822308ade999138df3cfb6e386b508a20f1
+  CORE_REV: 55c677a32ead250f21ca48e8e4a4dce36e48c41c
   TRIBRACH_GO_REV: 37a28f8110e9d2ee27575582df288f0b0371a22b
   SPEC_KIT_REF: v1.4.8
 
@@ -21,11 +21,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Core's spec conformance cases at the pinned commit
-        run: curl -sSfL -o "$RUNNER_TEMP/spec.json" "https://raw.githubusercontent.com/tribrach-dev/tribrach/$CORE_REV/tests/conformance/spec.json"
+      - name: Core's conformance cases at the pinned commit
+        run: |
+          for f in spec calls annotations; do
+            curl -sSfL -o "$RUNNER_TEMP/$f.json" "https://raw.githubusercontent.com/tribrach-dev/tribrach/$CORE_REV/tests/conformance/$f.json"
+          done
       - name: Unit tests and conformance
         env:
           TRIBRACH_SPEC_CASES: ${{ runner.temp }}/spec.json
+          TRIBRACH_CALLS_CASES: ${{ runner.temp }}/calls.json
+          TRIBRACH_ANNOTATION_CASES: ${{ runner.temp }}/annotations.json
         run: python -m unittest discover -s tests -v
 
   example:
@@ -79,6 +84,13 @@ jobs:
             echo "a path that skips the trust rule must fail tribrach-vet"; exit 1
           fi
           grep -q TRG1201 "$tmp/vet.txt"
+      - name: The extension's every-path check (paths) on the example, positive and negative
+        run: |
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          python3 scripts/tribrach_spec.py paths --root examples/catalog-trust
+          python3 -m unittest discover -s tests -k GoPaths -v 2>&1 | tee "$RUNNER_TEMP/gopaths.txt"
+          grep -q "test_positive_then_negative .* ok" "$RUNNER_TEMP/gopaths.txt"
       - name: The extension's own check passes on the example
         working-directory: examples/catalog-trust
         run: python3 ../../scripts/tribrach_spec.py check
@@ -112,6 +124,10 @@ jobs:
           echo "$out" | grep -q 'TRK0101 FR-002'
           python3 .specify/extensions/tribrach/scripts/tribrach_spec.py workflow
           test -f .github/workflows/tribrach-spec.yml
+          grep -q "tribrach_spec.py paths" .github/workflows/tribrach-spec.yml
+          test ! -e .specify/extensions/tribrach/tests
+          test ! -e .specify/extensions/tribrach/examples
+          test -f .specify/extensions/tribrach/templates/tribrach-config.template.yml
 
   spec-check:
     # The action on this repository's own example: a sticky comment with a

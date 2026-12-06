@@ -23,7 +23,11 @@ $ARGUMENTS
      situations no rule covers ("what the spec doesn't say");
    - a failing check when a requirement was edited without reading its rule
      again, or a rule lost evidence (the comment names the stamp to record);
-   - annotations on the line of each stale stamp, in Lean, Go or Swift.
+   - annotations on the line of each stale stamp, in Lean, Go or Swift;
+   - an `every-path` job: for the languages found in the project (or listed
+     in `.specify/extensions/tribrach/tribrach-config.yml`), every function
+     that reads data marked `tribrach:guard X` must reach the check linked
+     to `X`. Go is checked by `tribrach-vet`, which the job installs.
 3. Tell the user what they need to do: commit the workflow, and make sure
    pull requests may run it with `pull-requests: write` (the workflow asks
    for it; organizations that restrict the token need to allow it). Nothing

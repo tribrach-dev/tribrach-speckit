@@ -1,0 +1,15 @@
+# Tribrach for Spec Kit: project settings. Copy to tribrach-config.yml in
+# this folder and commit it; local-config.yml (gitignored) overrides it on
+# one machine.
+
+# Languages the every-path check runs on: "auto" finds them from go.mod,
+# package.json or tsconfig.json, pyproject.toml, Cargo.toml, Package.swift.
+# A list such as [go, typescript] limits it to those.
+languages: auto
+
+# "off" skips the every-path check (tribrach:guard / tribrach:exempt).
+guards: on
+
+# Folders the check doesn't look in, besides vendor/, node_modules/ and
+# build output.
+skip: []

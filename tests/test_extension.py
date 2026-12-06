@@ -166,6 +166,10 @@ class Pins(unittest.TestCase):
         self.assertIn(f"tribrach-dev/tribrach/actions/pr-check@{ts.CORE_REV}", action)
         self.assertEqual((FEATURE / "tribrach" / "lean-toolchain").read_text().strip(), ts.LEAN_TOOLCHAIN)
 
+    def test_one_tribrach_go_commit(self):
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+        self.assertIn(f"TRIBRACH_GO_REV: {ts.TRIBRACH_GO_REV}", ci)
+
     def test_manifest_version_matches_action_tag(self):
         version = re.search(r'^  version: "([0-9.]+)"', (ROOT / "extension.yml").read_text(), re.M).group(1)
         self.assertTrue(ts.ACTION_REF.endswith("@v" + version))
@@ -260,3 +264,128 @@ class SpecChanges(unittest.TestCase):
         ch = ts.changes(self.proj, self.feat, "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
         self.assertTrue(ch["new_spec"])
         self.assertEqual(len(ch["changes"]), 10)
+
+
+def call_graph(extra=(), unresolved=()):
+    """A TypeScript-shaped call graph of the example's catalogue: entries are
+    guarded, trusted is linked, downloadable applies it, count is exempt."""
+    G, L, E = ("tribrach:guard CatalogTrust.trusted", "tribrach:link CatalogTrust.trusted",
+               "tribrach:exempt CatalogTrust.trusted")
+    fn = lambda i, line, ann=(), calls=(): {"id": i, "file": i.split("#")[0], "line": line,
+                                            "annotations": [{"line": line - 1, "text": t} for t in ann],
+                                            "calls": list(calls)}
+    return {"format": "tribrach.calls.v1", "language": "typescript", "tool": {"name": "test", "version": "0"},
+            "precision": "static-calls",
+            "functions": [fn("src/catalog.ts#Catalog.entries", 12, [G]), fn("src/trust.ts#trusted", 4, [L]),
+                          fn("src/catalog.ts#Catalog.downloadable", 20, [],
+                             ["src/catalog.ts#Catalog.entries", "src/trust.ts#trusted"]),
+                          fn("src/catalog.ts#Catalog.count", 30, [E], ["src/catalog.ts#Catalog.entries"]),
+                          *[fn(*x) for x in extra]],
+            "unresolved": list(unresolved)}
+
+
+class EveryPathConformance(unittest.TestCase):
+    """The checker agrees with core's call-graph and annotation cases."""
+
+    def load(self, var):
+        path = os.environ.get(var)
+        if not path or not pathlib.Path(path).exists():
+            self.skipTest(f"set {var} to the core case file")
+        return json.loads(pathlib.Path(path).read_text())
+
+    def test_calls(self):
+        for c in self.load("TRIBRACH_CALLS_CASES")["cases"]:
+            self.assertEqual(ts.calls_findings(c["calls"]), c["expect"], c["id"])
+
+    def test_annotations(self):
+        for c in self.load("TRIBRACH_ANNOTATION_CASES")["cases"]:
+            text = c["line"][2:] if c["line"].startswith("//") else None
+            got = ts.parse_annotation(text) if text is not None else None
+            self.assertEqual(got, c["expect"], c["line"])
+
+
+class Guards(unittest.TestCase):
+    """`guards`: positive and negative call graphs."""
+
+    def run_guards(self, doc, *flags):
+        p = pathlib.Path(tempfile.mkdtemp()) / "calls.json"
+        p.write_text(json.dumps(doc))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = ts.main(["guards", str(p), *flags])
+        return code, out.getvalue()
+
+    def test_every_path_applies_the_rule(self):
+        self.assertEqual(self.run_guards(call_graph()), (0, ""))
+
+    def test_a_path_that_forgets_fails(self):
+        code, out = self.run_guards(call_graph([("src/search.ts#search", 8, [], ["src/catalog.ts#Catalog.entries"])]))
+        self.assertEqual(code, 1)
+        self.assertIn("TRK0701 src/search.ts#search (src/search.ts:8) reads src/catalog.ts#Catalog.entries", out)
+        self.assertIn("tribrach:exempt CatalogTrust.trusted", out)
+
+    def test_unfollowed_calls_are_named_but_not_blocking_alone(self):
+        doc = call_graph([("src/search.ts#search", 8, [], ["src/catalog.ts#Catalog.entries"])],
+                         [{"from": "src/search.ts#search", "line": 9, "reason": "callback"}])
+        code, out = self.run_guards(doc, "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual([r["trk"] for r in json.loads(out)], ["TRK0704", "TRK0701"])
+
+    def test_unused_exemption_warns(self):
+        code, out = self.run_guards(call_graph([("src/health.ts#ping", 3, ["tribrach:exempt CatalogTrust.trusted"])]))
+        self.assertEqual(code, 0)
+        self.assertIn("TRK0703", out)
+
+
+class Languages(unittest.TestCase):
+    def project(self, files, config=None):
+        d = pathlib.Path(tempfile.mkdtemp())
+        for name, text in files.items():
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / name).write_text(text)
+        if config is not None:
+            c = d / ".specify" / "extensions" / "tribrach" / "tribrach-config.yml"
+            c.parent.mkdir(parents=True)
+            c.write_text(config)
+        return d
+
+    def test_detects_each_language_by_its_project_file(self):
+        d = self.project({"go.mod": "module x\n", "web/package.json": '{"devDependencies": {"typescript": "5"}}',
+                          "tool/pyproject.toml": "", "core/Cargo.toml": "", "app/Package.swift": "",
+                          "node_modules/x/tsconfig.json": "{}", "plain/package.json": "{}"})
+        self.assertEqual(ts.languages(d), {"go": ["."], "typescript": ["web"], "python": ["tool"],
+                                           "rust": ["core"], "swift": ["app"]})
+
+    def test_config_picks_languages_and_skips_folders(self):
+        d = self.project({"go.mod": "", "web/tsconfig.json": "{}", "tool/pyproject.toml": "", "old/tsconfig.json": "{}"},
+                         "languages: [typescript]   # only the web app\nguards: on\nextractors:\n  typescript: 0.1.0\nskip: [old/]\n")
+        self.assertEqual(ts.languages(d), {"typescript": ["web"]})
+        self.assertEqual(ts.read_config(d)["extractors"], {"typescript": "0.1.0"})
+
+    def test_guards_off(self):
+        d = self.project({"go.mod": "", "a.go": "//tribrach:guard X.y\nfunc a() {}\n"}, "guards: off\n")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ts.paths(d), 0)
+
+    def test_annotated_language_without_extractor_is_a_note(self):
+        d = self.project({"web/tsconfig.json": "{}", "web/a.ts": "// tribrach is a word\n//tribrach:guard X.y\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ts.paths(d), 0)
+        self.assertIn("web (typescript) has Tribrach annotations", out.getvalue())
+
+
+@unittest.skipUnless(shutil.which("tribrach-vet") and shutil.which("go"), "needs go and tribrach-vet")
+class GoPaths(unittest.TestCase):
+    """`paths` on the example's Go code: clean, then one path forgets."""
+
+    def test_positive_then_negative(self):
+        proj = copy_example()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ts.paths(proj), 0)
+        src = proj / "go" / "catalog.go"
+        text = src.read_text()
+        self.assertIn("if Trusted(e)", text)
+        src.write_text(text.replace("if Trusted(e) {", "if true {"))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(ts.paths(proj), 1)
