@@ -9,8 +9,7 @@
   `every-path` job, so Go projects get `tribrach-vet` in CI.
 - `tribrach-config.yml` (scaffolded on install) picks languages, turns the
   check off and skips folders.
-- `.extensionignore`: an install copies only the commands, script and
-  templates.
+- Installs also leave out `docs/` and the community files.
 
 ## 0.1.0 (2026-12-06)
 
