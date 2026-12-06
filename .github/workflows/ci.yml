@@ -89,8 +89,11 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           export PATH="$PATH:$(go env GOPATH)/bin"
           python3 scripts/tribrach_spec.py paths --root examples/catalog-trust
-          python3 -m unittest discover -s tests -k GoPaths -v 2>&1 | tee "$RUNNER_TEMP/gopaths.txt"
-          grep -q "test_positive_then_negative .* ok" "$RUNNER_TEMP/gopaths.txt"
+          # The negative half prints TRG1201 on purpose; keep it out of the log's annotations.
+          if ! python3 -m unittest discover -s tests -k GoPaths -v > "$RUNNER_TEMP/gopaths.txt" 2>&1; then
+            cat "$RUNNER_TEMP/gopaths.txt"; exit 1
+          fi
+          grep -q "^Ran 1 test" "$RUNNER_TEMP/gopaths.txt"
       - name: The extension's own check passes on the example
         working-directory: examples/catalog-trust
         run: python3 ../../scripts/tribrach_spec.py check
