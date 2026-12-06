@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-06)
 
 - `/speckit.tribrach.rules`: proved Lean rules from a spec's requirements
   and acceptance scenarios; contradictions, open cases and open questions
