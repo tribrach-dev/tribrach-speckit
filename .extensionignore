@@ -2,9 +2,12 @@
 .github/
 tests/
 examples/
+docs/
 action.yml
 CHANGELOG.md
 CLAUDE.md
 CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+SECURITY.md
 __pycache__/
 *.pyc

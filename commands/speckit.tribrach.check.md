@@ -26,9 +26,12 @@ $ARGUMENTS
      declared not a rule with why; a rule broken by the model, one that
      never applies or one that never says no fails the build;
    - runs `lake exe cards conflicts`: no two rules may contradict each other;
-   - for Go code with `//tribrach:link` annotations, runs `tribrach-vet` when
-     installed (purity and stamp drift), and compares Go and Swift stamps
-     with the exported manifest.
+   - compares Go and Swift stamps with the exported manifest;
+   - runs the every-path check for each language in the project (`paths`):
+     every function that reads data marked `tribrach:guard X` must reach the
+     function linked to `X`. Go uses `tribrach-vet` when installed (also
+     purity and stamp drift); other languages use their extractor once one
+     is available.
 2. If it passes, say so in one line.
 3. If it fails, do not edit stamps to make it pass. For each failure:
    - a drifted requirement: read the requirement's new text and its rule.
@@ -37,6 +40,9 @@ $ARGUMENTS
      message names. If the change looks unintended, ask the user.
    - an uncovered requirement: write its rule as `__SPECKIT_COMMAND_TRIBRACH_RULES__`
      describes, or declare it not a rule with why.
+   - an unguarded path (TRG1201 or TRK0701): apply the shared check on that
+     path. Mark it `tribrach:exempt X` only if the user confirms the path may
+     skip the rule, and say why in a comment above it.
    - a conflict or an unclear requirement: ask the user which wins, quoting
      both requirements; don't pick one yourself.
    - linked code drift: check the code against the changed Lean definition,

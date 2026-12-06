@@ -50,7 +50,7 @@ and Tribrach.
 | Command | When | What |
 | --- | --- | --- |
 | `speckit.tribrach.rules` | after `plan` (optional hook), or any time | Model, rules with requirement stamps, proof, conflict check, questions for the user |
-| `speckit.tribrach.check` | after `implement` (mandatory hook) | Drift, proofs, `cards --spec --require-current`, conflicts, linked Go/Swift code |
+| `speckit.tribrach.check` | after `implement` (mandatory hook) | Drift, proofs, `cards --spec --require-current`, conflicts, linked Go/Swift code, the every-path check |
 | `speckit.tribrach.drift` | after every agent tool use (`post_tool_use` event) | Requirements edited since their rule; stale code links. Silent when nothing is wrong or nothing changed |
 | `speckit.tribrach.ci` | once | Writes `.github/workflows/tribrach-spec.yml` |
 
@@ -73,6 +73,9 @@ The script behind the commands runs on its own too:
 python3 .specify/extensions/tribrach/scripts/tribrach_spec.py requirements specs/001-feature/spec.md
 python3 .specify/extensions/tribrach/scripts/tribrach_spec.py drift
 python3 .specify/extensions/tribrach/scripts/tribrach_spec.py check
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py languages
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py paths
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 ```
 
 | Code | Meaning |
@@ -88,6 +91,12 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py check
 | TRK0501 | The action's feature has no spec.md or tribrach/ project |
 | TRK0601 | git has no base commit to read spec.md from (check out with `fetch-depth: 0`) |
 | TRK0602 | With `spec-changes: fail`, a spec change needs a look |
+| TRK0701 | A path reads guarded data without reaching the function linked to its rule |
+| TRK0702 | A guard names a rule no function links |
+| TRK0703 | An exemption on a function that reads nothing guarded (warning) |
+| TRK0704 | An unguarded path has calls the extractor couldn't follow (shown, not blocking) |
+| TRK0705 | A call graph has a malformed annotation or a repeated function id |
+| TRK0706 | Go code has annotations and `tribrach-vet` isn't installed (CI); a note locally |
 
 Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
 `lake exe cards`.
@@ -144,6 +153,46 @@ made one space, so re-wrapping keeps it and changing a word doesn't. The
 reader and the stamp are core's (`Tribrach.Spec`); this extension's Python
 follows core's conformance cases exactly, so the hook, `lake exe cards
 --spec` and the pull request check always agree.
+
+## One rule, every path, in any language
+
+A rule is often applied by one shared check, and the bug is a path that
+reads the data without it: a second endpoint, a search route, a stream.
+Mark the function that returns the governed data, the check, and any path
+that may skip it on purpose:
+
+```go
+//tribrach:guard CatalogTrust.trusted
+func (c *Catalog) Entries() []Entry { ... }
+
+//tribrach:link CatalogTrust.trusted
+func Trusted(e Entry) bool { ... }
+
+//tribrach:exempt CatalogTrust.trusted
+func (c *Catalog) Count() int { ... }
+```
+
+Every function that calls a guarded one must reach the linked check
+through its static calls, be a guarded wrapper itself, or be exempt.
+`paths` runs the check for each language in the project. Languages come
+from the files their projects keep at the root (`go.mod`, `package.json`
+with TypeScript or `tsconfig.json`, `pyproject.toml`, `Cargo.toml`,
+`Package.swift`), or from `.specify/extensions/tribrach/tribrach-config.yml`:
+
+```yaml
+languages: auto        # or [go, typescript]
+guards: on             # off skips the check
+skip: [legacy/]
+```
+
+| Language | Checked by | Status |
+| --- | --- | --- |
+| Go | `tribrach-vet` (TRG1201-1203), whole program | Available |
+| TypeScript, Python, Rust, Swift | an extractor writing core's `tribrach.calls.v1` call graph, then `guards` (TRK0701-0705) | `guards` is ready; the extractors are coming, and until then `paths` notes annotated code it can't check yet |
+
+Python writes the same annotations after `#`. `/speckit.tribrach.ci`
+adds an `every-path` job to the workflow that installs what the detected
+languages need and runs `paths`.
 
 ## Example: an extension catalogue's trust rules
 

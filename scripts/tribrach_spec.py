@@ -12,6 +12,9 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py scaffold FEATURE_DIR [--force]
     tribrach_spec.py check [FEATURE_DIR ...] [--root DIR]
     tribrach_spec.py workflow [--root DIR] [--force]
+    tribrach_spec.py languages [--root DIR] [--json]
+    tribrach_spec.py paths [--root DIR] [--json]
+    tribrach_spec.py guards CALLS.json ... [--json]
     tribrach_spec.py changes FEATURE_DIR --base REF [--root DIR] [--json] [--fail]
 
 Diagnostics use the TRK prefix and name the Lean definition, the reason and
@@ -29,9 +32,11 @@ import sys
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "87aeb822308ade999138df3cfb6e386b508a20f1"
+CORE_REV = "55c677a32ead250f21ca48e8e4a4dce36e48c41c"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.1.0"
+# The tribrach-go commit whose tribrach-vet checks Go (every-path, links).
+TRIBRACH_GO_REV = "37a28f8110e9d2ee27575582df288f0b0371a22b"
 
 HERE = pathlib.Path(__file__).resolve().parent
 TEMPLATES = HERE.parent / "templates"
@@ -444,17 +449,7 @@ def check(root, feats):
                 status = 1
                 if cmd[:2] == ["lake", "build"]:
                     break
-    for mod in sorted(root.rglob("go.mod")):
-        if ".lake" in mod.parts or "vendor" in mod.parts:
-            continue
-        if not any(host_links(p) for p in mod.parent.rglob("*.go")):
-            continue
-        vet = shutil.which("tribrach-vet")
-        if vet:
-            status |= 1 if run(["go", "vet", f"-vettool={vet}", "./..."], mod.parent) else 0
-        else:
-            print(f"note: {os.path.relpath(mod.parent, root)} has Tribrach links; install tribrach-vet "
-                  "(go install github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@latest) for its purity and drift checks")
+    status |= 1 if paths(root, strict=False) == 1 else 0
     return status
 
 
@@ -464,11 +459,298 @@ def workflow(root, force=False):
         print(f"{dst} exists; leaving it (pass --force to rewrite it)")
         return 0
     dst.parent.mkdir(parents=True, exist_ok=True)
-    text = (TEMPLATES / "workflow.yml").read_text(encoding="utf-8").replace("{{ACTION_REF}}", ACTION_REF)
+    text = ((TEMPLATES / "workflow.yml").read_text(encoding="utf-8")
+            .replace("{{ACTION_REF}}", ACTION_REF).replace("{{TRIBRACH_GO_REV}}", TRIBRACH_GO_REV))
     dst.write_text(text, encoding="utf-8")
-    print(f"wrote {os.path.relpath(dst, root)}: a card per spec requirement on every pull request")
+    print(f"wrote {os.path.relpath(dst, root)}: a card per spec requirement and the every-path check on every pull request")
     return 0
 
+
+# --- one rule, every path (core tests/conformance/calls.json) ----------------
+
+PREFIX = "tribrach:"
+ARITY = {"link": 1, "stamp": 1, "pure": 0, "step": 1, "guard": 1, "exempt": 1}
+
+
+def split_args(text):
+    """Split on runs of spaces/tabs, keeping «...» groups whole."""
+    args, cur, quoted = [], "", False
+    for ch in text:
+        if ch == "«":
+            quoted = True
+        elif ch == "»":
+            quoted = False
+        if ch in " \t" and not quoted:
+            if cur:
+                args.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    if cur:
+        args.append(cur)
+    return args
+
+
+def parse_annotation(text):
+    """Comment text after its // or # marker -> directive dict, error dict or
+    None (core tests/conformance/annotations.json)."""
+    if not text.startswith(PREFIX):
+        return None
+    rest = text[len(PREFIX):]
+    words = split_args(rest.rstrip())
+    name, args = (words[0], words[1:]) if words and not rest.startswith((" ", "\t")) else ("", words)
+    if name not in ARITY:
+        return {"error": "unknown-directive"}
+    if len(args) < ARITY[name]:
+        return {"error": "missing-argument"}
+    if len(args) > ARITY[name]:
+        return {"error": "extra-argument"}
+    if name in ("link", "guard", "exempt"):
+        return {"directive": name, "lean": args[0]}
+    if name == "stamp":
+        return {"directive": "stamp", "stamp": args[0]} if re.fullmatch(r"[0-9a-f]{16}", args[0]) else {"error": "bad-stamp"}
+    if name == "step":
+        return {"directive": "step", "step": args[0]} if args[0] in ("lock", "read", "write", "unlock") else {"error": "bad-step"}
+    return {"directive": "pure"}
+
+
+def _reaches(by, calls):
+    seen, todo, out = set(), list(calls), set()
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in by:
+            continue
+        seen.add(n)
+        out |= set(by[n].get("links", []))
+        todo += by[n].get("calls", [])
+    return out
+
+
+def guard_findings(functions):
+    """Callers of a guarded source must reach a function linked to its rule
+    (core tests/conformance/guards.json)."""
+    by = {f["name"]: f for f in functions}
+    linked = {x for f in functions for x in f.get("links", [])}
+    out = [{"code": "no-predicate", "lean": x}
+           for x in sorted({x for f in functions for x in f.get("guards", [])} - linked)]
+    for c in functions:
+        calls = c.get("calls", [])
+        ok = set(c.get("links", [])) | set(c.get("guards", [])) | set(c.get("exempt", [])) | _reaches(by, calls)
+        for n in calls:
+            for x in by.get(n, {}).get("guards", []):
+                if x not in ok:
+                    out.append({"code": "unguarded", "caller": c["name"], "source": n, "lean": x})
+        guarded_called = {x for n in calls for x in by.get(n, {}).get("guards", [])}
+        for x in c.get("exempt", []):
+            if x not in guarded_called:
+                out.append({"code": "exempt-unused", "caller": c["name"], "lean": x})
+    key = lambda f: (f["code"], f.get("caller", ""), f.get("source", ""), f["lean"])
+    return sorted({tuple(sorted(f.items())): f for f in out}.values(), key=key)
+
+
+def calls_findings(doc):
+    """The every-path findings for one tribrach.calls.v1 call graph (core
+    tests/conformance/calls.json)."""
+    out, functions, seen = [], [], set()
+    for f in doc["functions"]:
+        if f["id"] in seen:
+            out.append({"code": "duplicate-id", "function": f["id"]})
+            continue
+        seen.add(f["id"])
+        g = {"name": f["id"], "calls": f.get("calls", [])}
+        for a in f.get("annotations", []):
+            d = parse_annotation(a["text"])
+            if d is None:
+                continue
+            if "error" in d:
+                out.append({"code": "bad-annotation", "function": f["id"], "text": a["text"], "error": d["error"]})
+            elif d["directive"] in ("link", "guard", "exempt"):
+                g.setdefault({"link": "links", "guard": "guards", "exempt": "exempt"}[d["directive"]], []).append(d["lean"])
+        functions.append(g)
+    found = guard_findings(functions)
+    unresolved = {}
+    for u in doc.get("unresolved", []):
+        unresolved[u["from"]] = unresolved.get(u["from"], 0) + 1
+    for c in sorted({f["caller"] for f in found if f["code"] == "unguarded" and f["caller"] in unresolved}):
+        out.append({"code": "not-followed", "caller": c, "count": unresolved[c]})
+    key = lambda f: (f["code"], f.get("caller", f.get("function", "")), f.get("source", ""), f.get("lean", ""), f.get("text", ""))
+    return sorted(out + found, key=key)
+
+
+# code, blocks the check, message
+GUARD_CODES = {
+    "unguarded": ("TRK0701", True, lambda f, w: f"TRK0701 {w(f['caller'])} reads {w(f['source'])} (guard {f['lean']}) "
+                  f"without reaching a function linked to {f['lean']}; fix: apply the shared check on this path, "
+                  f"or mark it tribrach:exempt {f['lean']} and say why"),
+    "no-predicate": ("TRK0702", True, lambda f, w: f"TRK0702 a guard names {f['lean']} but no function links it; "
+                     f"fix: mark the function that applies the rule tribrach:link {f['lean']}"),
+    "exempt-unused": ("TRK0703", False, lambda f, w: f"TRK0703 {w(f['caller'])} is exempt from {f['lean']} but reads "
+                      f"nothing it guards; fix: remove the tribrach:exempt line"),
+    "not-followed": ("TRK0704", False, lambda f, w: f"TRK0704 {w(f['caller'])} has {f['count']} call(s) the extractor "
+                     f"couldn't follow; one may apply the check (Tribrach.calls: static calls only)"),
+    "bad-annotation": ("TRK0705", True, lambda f, w: f"TRK0705 {w(f['function'])}: '{f['text']}' is not a Tribrach "
+                       f"annotation ({f['error']}); fix: write tribrach:guard, link or exempt with one Lean name"),
+    "duplicate-id": ("TRK0705", True, lambda f, w: f"TRK0705 two functions have the id {f['function']}; "
+                     f"fix: report the extractor's bug (ids must be unique)"),
+}
+
+
+def guards(paths, as_json=False):
+    """Check every call graph; exit 1 when a path skips its rule."""
+    status, report = 0, []
+    for p in paths:
+        doc = json.loads(pathlib.Path(p).read_text(encoding="utf-8"))
+        where = {f["id"]: f"{f['file']}:{f['line']}" for f in doc.get("functions", [])}
+        w = lambda i: f"{i} ({where[i]})" if i in where else i
+        for f in calls_findings(doc):
+            code, blocks, msg = GUARD_CODES[f["code"]]
+            status |= 1 if blocks else 0
+            report.append({**f, "trk": code, "language": doc.get("language"), "precision": doc.get("precision"),
+                           "message": msg(f, w)})
+    if as_json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        for r in report:
+            print(r["message"])
+    return status
+
+
+# --- languages and config -----------------------------------------------------
+
+LANG_MARKERS = [
+    ("go", lambda d: (d / "go.mod").exists()),
+    ("typescript", lambda d: (d / "tsconfig.json").exists() or _package_has_typescript(d / "package.json")),
+    ("python", lambda d: any((d / n).exists() for n in ("pyproject.toml", "setup.py", "requirements.txt"))),
+    ("rust", lambda d: (d / "Cargo.toml").exists()),
+    ("swift", lambda d: (d / "Package.swift").exists()),
+]
+ALWAYS_SKIP = {".git", ".specify", ".lake", "node_modules", "vendor", ".build", "target", "dist", ".venv", "venv"}
+# Extractors writing tribrach.calls.v1, by language: (command, install hint).
+# Go is checked by tribrach-vet itself.
+EXTRACTORS = {}
+
+
+def _package_has_typescript(p):
+    try:
+        pkg = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return any("typescript" in (pkg.get(k) or {}) for k in ("dependencies", "devDependencies"))
+
+
+def _yaml_value(v):
+    v = v.split(" #")[0].strip()
+    if v.startswith("[") and v.endswith("]"):
+        return [x.strip().strip("'\"") for x in v[1:-1].split(",") if x.strip()]
+    return v.strip("'\"")
+
+
+def read_config(root):
+    """tribrach-config.yml then local-config.yml under .specify/extensions/tribrach.
+    The small YAML subset the template uses: `key: value`, `key: [a, b]` and
+    one level of `key:` with indented `name: value` lines."""
+    cfg = {"languages": "auto", "guards": "on", "extractors": {}, "skip": []}
+    folder = root / ".specify" / "extensions" / "tribrach"
+    for name in ("tribrach-config.yml", "local-config.yml"):
+        try:
+            lines = (folder / name).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        parent = None
+        for line in lines:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            key, _, val = line.strip().partition(":")
+            if line[0] in " \t" and parent is not None:
+                cfg.setdefault(parent, {})[key.strip()] = _yaml_value(val)
+            elif val.split(" #")[0].strip():
+                cfg[key.strip()], parent = _yaml_value(val), None
+            else:
+                parent = key.strip()
+                cfg[parent] = {}
+    return cfg
+
+
+def _walk_dirs(root, skip):
+    for d, subdirs, _ in os.walk(root):
+        subdirs[:] = [s for s in subdirs if s not in ALWAYS_SKIP and
+                      os.path.relpath(os.path.join(d, s), root).replace(os.sep, "/") + "/" not in skip]
+        yield pathlib.Path(d)
+
+
+def languages(root, cfg=None):
+    """{language: [project folders]} from the files each language's projects
+    keep at their root, or the config's list."""
+    cfg = cfg or read_config(root)
+    skip = {s.rstrip("/") + "/" for s in cfg.get("skip", [])}
+    found = {}
+    for d in _walk_dirs(root, skip):
+        for lang, test in LANG_MARKERS:
+            if test(d):
+                found.setdefault(lang, []).append(os.path.relpath(d, root).replace(os.sep, "/"))
+    chosen = cfg.get("languages", "auto")
+    if isinstance(chosen, list):
+        found = {k: v for k, v in found.items() if k in chosen}
+    return found
+
+
+ANNOTATED = re.compile(r"^\s*(?://|#)tribrach:(?:guard|exempt|link)\b", re.M)
+
+
+def _annotated(folder, exts):
+    for d in _walk_dirs(folder, set()):
+        for p in d.iterdir():
+            if p.suffix in exts and p.is_file():
+                try:
+                    if ANNOTATED.search(p.read_text(encoding="utf-8")):
+                        return True
+                except (OSError, UnicodeDecodeError):
+                    pass
+    return False
+
+
+EXTS = {"go": {".go"}, "typescript": {".ts", ".tsx"}, "python": {".py"}, "rust": {".rs"}, "swift": {".swift"}}
+
+
+def paths(root, as_json=False, strict=True):
+    """The every-path check for each language in the project: tribrach-vet for
+    Go, an extractor plus `guards` for the rest. Exit 1 when a path skips its
+    rule; 2 when a language with annotations has no checker here."""
+    cfg = read_config(root)
+    if str(cfg.get("guards", "on")).lower() in ("off", "false", "no"):
+        print("every-path check off (tribrach-config.yml guards: off)")
+        return 0
+    status = 0
+    for lang, folders in sorted(languages(root, cfg).items()):
+        for rel in folders:
+            folder = root / rel
+            if not _annotated(folder, EXTS[lang]):
+                continue
+            if lang == "go":
+                vet = shutil.which("tribrach-vet")
+                if vet is None:
+                    msg = (f"{rel} (Go) has Tribrach annotations and tribrach-vet isn't on PATH; fix: go install "
+                           f"github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@{TRIBRACH_GO_REV}")
+                    if strict:
+                        print("TRK0706 " + msg, file=sys.stderr)
+                        status = max(status, 2)
+                    else:
+                        print("note: " + msg)
+                    continue
+                status = max(status, 1 if run(["go", "vet", f"-vettool={vet}", "./..."], folder) else 0)
+                continue
+            ex = EXTRACTORS.get(lang)
+            if ex is None or shutil.which(ex[0]) is None:
+                print(f"note: {rel} ({lang}) has Tribrach annotations; its extractor isn't available yet, so the "
+                      f"every-path check doesn't run there")
+                continue
+            out = root / ".tribrach" / f"calls-{lang}-{rel.replace('/', '_')}.json"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            if run([ex[0], "--out", str(out), "."], folder) != 0:
+                status = max(status, 2)
+                continue
+            status = max(status, guards([out], as_json))
+    return status
 
 # --- what a pull request changed in a spec ------------------------------------
 
@@ -645,6 +927,14 @@ def main(argv):
     if cmd == "check":
         feats = [pathlib.Path(p).resolve() for p in rest] or features(root)
         return check(root, feats)
+    if cmd == "languages" and not rest:
+        langs = languages(root)
+        print(json.dumps(langs, indent=2) if as_json else "\n".join(f"{k}: {', '.join(v)}" for k, v in sorted(langs.items())))
+        return 0
+    if cmd == "paths" and not rest:
+        return paths(root, as_json)
+    if cmd == "guards" and rest:
+        return guards(rest, as_json)
     if cmd == "workflow":
         return workflow(root, force)
     if cmd == "changes" and len(rest) == 1 and base:

@@ -35,6 +35,12 @@ provides:
       file: commands/speckit.tribrach.ci.md
       description: "Write a GitHub workflow that puts a card per requirement on each pull request"
 
+  config:
+    - name: tribrach-config.yml
+      template: templates/tribrach-config.template.yml
+      description: "Languages and folders for the every-path check"
+      required: false
+
 hooks:
   after_plan:
     command: speckit.tribrach.rules
