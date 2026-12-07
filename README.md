@@ -45,6 +45,32 @@ It needs Python 3 (as Spec Kit does) and, to build rules,
 [elan](https://github.com/leanprover/elan): the first build downloads Lean
 and Tribrach.
 
+## Daily drift watch
+
+Pull requests are checked as they come, at no model cost, so drift that
+arrives through a pull request is caught there. The second workflow,
+`tribrach-watch.yml`, covers the rest: a push straight to `main`, a core or
+Lean toolchain bump, a spec edited in the browser. It runs on every push to
+`main` and once a day (06:xx UTC, the minute taken from the repository's
+name so projects don't all run at once), plus on demand.
+
+For each feature with a committed baseline it runs core's
+[`actions/regression-watch`](https://github.com/tribrach-dev/tribrach/tree/main/actions/regression-watch):
+the evidence on `main` is compared with `tribrach/EVIDENCE.json`, one issue
+(label `tribrach-drift`) is kept per rule that got weaker or refuted, with
+the shortest failing case and the fix, and it is closed once the rule is
+back. It also runs the every-path check. No step calls a model; a person or
+an agent picks up an issue only when one opens.
+
+```bash
+python3 .specify/extensions/tribrach/scripts/tribrach_spec.py baseline   # every feature
+git add specs/*/tribrach/EVIDENCE.json
+```
+
+Record a new baseline when a release or a reviewed change makes the current
+evidence the one to keep. GitHub may delay scheduled runs, and turns them
+off in a public repository after 60 days without activity.
+
 ## Commands and hooks
 
 | Command | When | What |
@@ -52,7 +78,7 @@ and Tribrach.
 | `speckit.tribrach.rules` | after `plan` (optional hook), or any time | Model, rules with requirement stamps, proof, conflict check, questions for the user |
 | `speckit.tribrach.check` | after `implement` (mandatory hook) | Drift, proofs, `cards --spec --require-current`, conflicts, linked Go/Swift code, the every-path check |
 | `speckit.tribrach.drift` | after every agent tool use (`post_tool_use` event) | Requirements edited since their rule; stale code links. Silent when nothing is wrong or nothing changed |
-| `speckit.tribrach.ci` | once | Writes `.github/workflows/tribrach-spec.yml` |
+| `speckit.tribrach.ci` | once | Writes `.github/workflows/tribrach-spec.yml` (pull requests) and `tribrach-watch.yml` (main, daily) |
 
 Each feature's rules live next to its spec:
 
@@ -97,6 +123,8 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0704 | An unguarded path has calls the extractor couldn't follow (shown, not blocking) |
 | TRK0705 | A call graph has a malformed annotation or a repeated function id |
 | TRK0706 | Go code has annotations and `tribrach-vet` isn't installed (CI); a note locally |
+| TRK0801 | A feature has no evidence baseline, so the daily watch skips it (`tribrach_spec.py baseline`) |
+| TRK0802 | A feature's rules don't build, so `baseline` has nothing to record |
 
 Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
 `lake exe cards`.

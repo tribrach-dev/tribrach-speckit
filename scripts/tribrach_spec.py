@@ -12,6 +12,7 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py scaffold FEATURE_DIR [--force]
     tribrach_spec.py check [FEATURE_DIR ...] [--root DIR]
     tribrach_spec.py workflow [--root DIR] [--force]
+    tribrach_spec.py baseline [FEATURE_DIR ...] [--root DIR]
     tribrach_spec.py languages [--root DIR] [--json]
     tribrach_spec.py paths [--root DIR] [--json]
     tribrach_spec.py guards CALLS.json ... [--json]
@@ -453,17 +454,64 @@ def check(root, feats):
     return status
 
 
+def watch_cron(root):
+    """A daily time (UTC, 06:xx) whose minute comes from the repository's name,
+    so projects using the extension don't all run on the hour."""
+    minute = int(stamp(root.resolve().name), 16) % 59 + 1
+    return f"{minute} 6 * * *"
+
+
+WORKFLOWS = (
+    ("workflow.yml", "tribrach-spec.yml",
+     "a card per spec requirement and the every-path check on every pull request"),
+    ("watch.yml", "tribrach-watch.yml",
+     "on every push to main and daily, one issue per rule weaker than its baseline, and the every-path check"),
+)
+
+
 def workflow(root, force=False):
-    dst = root / ".github" / "workflows" / "tribrach-spec.yml"
-    if dst.exists() and not force:
-        print(f"{dst} exists; leaving it (pass --force to rewrite it)")
-        return 0
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    text = ((TEMPLATES / "workflow.yml").read_text(encoding="utf-8")
-            .replace("{{ACTION_REF}}", ACTION_REF).replace("{{TRIBRACH_GO_REV}}", TRIBRACH_GO_REV))
-    dst.write_text(text, encoding="utf-8")
-    print(f"wrote {os.path.relpath(dst, root)}: a card per spec requirement and the every-path check on every pull request")
+    subs = {"ACTION_REF": ACTION_REF, "TRIBRACH_GO_REV": TRIBRACH_GO_REV,
+            "CORE_REV": CORE_REV, "CRON": watch_cron(root)}
+    for template, name, what in WORKFLOWS:
+        dst = root / ".github" / "workflows" / name
+        if dst.exists() and not force:
+            print(f"{dst} exists; leaving it (pass --force to rewrite it)")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        text = (TEMPLATES / template).read_text(encoding="utf-8")
+        for k, v in subs.items():
+            text = text.replace("{{" + k + "}}", v)
+        dst.write_text(text, encoding="utf-8")
+        print(f"wrote {os.path.relpath(dst, root)}: {what}")
+    missing = [f for f in features(root) if not (f / "tribrach" / "EVIDENCE.json").exists()]
+    for f in missing:
+        print(f"TRK0801 {os.path.relpath(f, root)} has no evidence baseline, so the watch skips it; "
+              f"Lean: the feature's rules; fix: tribrach_spec.py baseline {os.path.relpath(f, root)} "
+              "and commit tribrach/EVIDENCE.json")
     return 0
+
+
+def baseline(root, feats):
+    """Write each feature's evidence report as the baseline the watch compares with."""
+    if shutil.which("lake") is None:
+        print("TRK0401 lake isn't on PATH; Lean: none; fix: install elan (https://github.com/leanprover/elan)", file=sys.stderr)
+        return 2
+    status = 0
+    for feat in feats:
+        proj = feat / "tribrach"
+        if run(["lake", "build", "report"], proj) != 0:
+            print(f"TRK0802 {os.path.relpath(feat, root)}: the rules don't build, so there is no evidence to record; "
+                  "Lean: the feature's rules; fix: lake build in its tribrach/ folder", file=sys.stderr)
+            status = 1
+            continue
+        out = subprocess.run(["lake", "exe", "report", "--json"], cwd=proj, capture_output=True, text=True)
+        if out.returncode != 0:
+            sys.stderr.write(out.stderr)
+            status = 1
+            continue
+        (proj / "EVIDENCE.json").write_text(out.stdout, encoding="utf-8")
+        print(f"wrote {os.path.relpath(proj / 'EVIDENCE.json', root)}: commit it; the watch compares main with it")
+    return status
 
 
 # --- one rule, every path (core tests/conformance/calls.json) ----------------
@@ -937,6 +985,9 @@ def main(argv):
         return guards(rest, as_json)
     if cmd == "workflow":
         return workflow(root, force)
+    if cmd == "baseline":
+        feats = [pathlib.Path(p).resolve() for p in rest] or features(root)
+        return baseline(root, feats)
     if cmd == "changes" and len(rest) == 1 and base:
         try:
             ch = changes(root, pathlib.Path(rest[0]).resolve(), base)

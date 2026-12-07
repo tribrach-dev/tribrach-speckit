@@ -1,5 +1,5 @@
 ---
-description: "Write a GitHub workflow that puts a card per requirement on each pull request"
+description: "Write GitHub workflows: a card per requirement on each pull request, and a daily drift watch on main"
 scripts:
   py: scripts/tribrach_spec.py workflow
 ---
@@ -7,7 +7,9 @@ scripts:
 # Rule cards on pull requests
 
 Write `.github/workflows/tribrach-spec.yml`, which runs the Tribrach spec
-check for every feature that has a `tribrach/` project.
+check for every feature that has a `tribrach/` project on each pull request,
+and `.github/workflows/tribrach-watch.yml`, which watches `main` on every push
+and once a day.
 
 ## User Input
 
@@ -28,7 +30,15 @@ $ARGUMENTS
      in `.specify/extensions/tribrach/tribrach-config.yml`), every function
      that reads data marked `tribrach:guard X` must reach the check linked
      to `X`. Go is checked by `tribrach-vet`, which the job installs.
-3. Tell the user what they need to do: commit the workflow, and make sure
-   pull requests may run it with `pull-requests: write` (the workflow asks
-   for it; organizations that restrict the token need to allow it). Nothing
+3. Tell the user what the watch does: on every push to `main` and daily,
+   each feature's evidence is compared with its committed baseline
+   (`tribrach/EVIDENCE.json`), and one issue is kept per rule that got
+   weaker or refuted, closed when it recovers; the every-path check runs
+   too. It never calls a model. If the script printed TRK0801 for a
+   feature, offer to run `python3 .specify/extensions/tribrach/scripts/tribrach_spec.py baseline` (it needs
+   `lake`) and commit the `EVIDENCE.json` files it writes.
+4. Tell the user what they need to do: commit both workflows, and make sure
+   they may run with `pull-requests: write` and `issues: write` (the
+   workflows ask for them; organizations that restrict the token need to
+   allow them). Nothing
    else is needed: the workflow installs Lean itself.
