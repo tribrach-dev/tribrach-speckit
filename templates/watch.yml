@@ -1,0 +1,79 @@
+# Written by /speckit.tribrach.ci (Tribrach for Spec Kit). On every push to
+# main and once a day, each feature's evidence is compared with the baseline
+# committed next to its rules (specs/<feature>/tribrach/EVIDENCE.json, written
+# by `tribrach_spec.py baseline`). One issue is kept per rule that got weaker
+# or refuted, and closed once the rule is back. The daily run catches drift
+# that didn't come through a pull request: a direct push, a core or Lean
+# toolchain bump. Every step is mechanical; no model runs. GitHub may delay
+# scheduled runs, and turns them off in a public repository with no activity
+# for 60 days.
+name: Tribrach watch
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "{{CRON}}"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  features:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.find.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          for d in specs/*/; do
+            if [ -f "${d}tribrach/lakefile.toml" ] && [ ! -f "${d}tribrach/EVIDENCE.json" ]; then
+              echo "::notice::${d%/} has no baseline; run tribrach_spec.py baseline ${d%/} and commit tribrach/EVIDENCE.json"
+            fi
+          done
+          list=$(for d in specs/*/; do if [ -f "${d}tribrach/EVIDENCE.json" ]; then echo "${d%/}"; fi; done |
+            python3 -c 'import json, sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  watch:
+    needs: features
+    if: needs.features.outputs.list != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        feature: ${{ fromJSON(needs.features.outputs.list) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            ${{ matrix.feature }}/tribrach/.lake
+          key: tribrach-watch-${{ matrix.feature }}-${{ hashFiles('specs/*/tribrach/lake-manifest.json', 'specs/*/tribrach/lean-toolchain') }}
+      - uses: tribrach-dev/tribrach/actions/regression-watch@{{CORE_REV}}
+        with:
+          project: ${{ matrix.feature }}/tribrach
+          baseline: ${{ matrix.feature }}/tribrach/EVIDENCE.json
+          label: tribrach-drift
+
+  every-path:
+    # The same every-path check as on pull requests, so a direct push that
+    # adds a path around a rule turns main red.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: langs
+        run: echo "list=$(python3 .specify/extensions/tribrach/scripts/tribrach_spec.py languages --json | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
+      - if: contains(steps.langs.outputs.list, 'go')
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - if: contains(steps.langs.outputs.list, 'go')
+        run: |
+          go install github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@{{TRIBRACH_GO_REV}}
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: python3 .specify/extensions/tribrach/scripts/tribrach_spec.py paths

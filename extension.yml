@@ -33,7 +33,7 @@ provides:
       description: "Report requirements edited since their rule was written (runs after each agent tool use)"
     - name: speckit.tribrach.ci
       file: commands/speckit.tribrach.ci.md
-      description: "Write a GitHub workflow that puts a card per requirement on each pull request"
+      description: "Write GitHub workflows: a card per requirement on each pull request, and a daily drift watch on main"
 
   config:
     - name: tribrach-config.yml

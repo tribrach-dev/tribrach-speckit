@@ -97,6 +97,20 @@ jobs:
       - name: The extension's own check passes on the example
         working-directory: examples/catalog-trust
         run: python3 ../../scripts/tribrach_spec.py check
+      - name: The watch's baseline holds on the example, and an edited spec is weaker than it
+        working-directory: examples/catalog-trust
+        run: |
+          python3 ../../scripts/tribrach_spec.py baseline
+          base=specs/001-catalog-trust/tribrach/EVIDENCE.json
+          test -s "$base"
+          cd specs/001-catalog-trust/tribrach
+          lake exe report --json > "$RUNNER_TEMP/head.json"
+          lake exe report diff EVIDENCE.json "$RUNNER_TEMP/head.json" --fail-on weaker
+          TRIBRACH_SPEC=../spec.edited.md lake exe report --json > "$RUNNER_TEMP/edited.json"
+          if lake exe report diff EVIDENCE.json "$RUNNER_TEMP/edited.json" --fail-on weaker > /dev/null 2>&1; then
+            echo "an edited spec must be weaker than the baseline, so the watch opens an issue"; exit 1
+          fi
+          rm EVIDENCE.json
 
   speckit:
     runs-on: ubuntu-latest
@@ -127,6 +141,8 @@ jobs:
           echo "$out" | grep -q 'TRK0101 FR-002'
           python3 .specify/extensions/tribrach/scripts/tribrach_spec.py workflow
           test -f .github/workflows/tribrach-spec.yml
+          test -f .github/workflows/tribrach-watch.yml
+          grep -q "actions/regression-watch@$CORE_REV" .github/workflows/tribrach-watch.yml
           grep -q "tribrach_spec.py paths" .github/workflows/tribrach-spec.yml
           test ! -e .specify/extensions/tribrach/tests
           test ! -e .specify/extensions/tribrach/examples

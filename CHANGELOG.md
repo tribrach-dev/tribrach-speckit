@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A daily drift watch: `/speckit.tribrach.ci` also writes
+  `tribrach-watch.yml`, which runs on every push to `main` and once a day
+  (minute from the repository's name). Core's `actions/regression-watch`
+  keeps one issue per rule weaker than the committed baseline and closes it
+  when the rule recovers; the every-path check runs too. No model runs.
+  `baseline` writes each feature's `tribrach/EVIDENCE.json` (TRK0801-0802).
 - The every-path check for any language: `guards` reads core's
   `tribrach.calls.v1` call graphs (TRK0701-0705, core's conformance cases);
   `paths` runs it per detected language (Go through `tribrach-vet`);
