@@ -1133,6 +1133,7 @@ CHANGE_CLASSES = [
     ("removed-rule-left", True, "Removed; a rule still states it"),
     ("added-no-rule", True, "New; no rule states it yet"),
     ("changed-no-rule", True, "Changed; no rule states it"),
+    ("not-a-rule-changed", True, "Changed; declared not a rule from the old text (is the change meant?)"),
     ("changed-reread", False, "Changed; its rule was read again (it records the new text)"),
     ("added-ruled", False, "New, with a rule"),
     ("not-a-rule", False, "Added or changed; declared not a rule"),
@@ -1168,10 +1169,13 @@ def changes(root, feat, base):
         old, new = b.get(rid), h.get(rid)
         if old and new and old["stamp"] == new["stamp"]:
             continue
-        rules = by_id.get(rid, [])
+        rules = [r for r in by_id.get(rid, []) if not r.get("notRule")]
+        stamped_not = [r for r in by_id.get(rid, []) if r.get("notRule")]
         lean = sorted({r["lean"] or os.path.relpath(r["file"], root) for r in rules})
         if new is None:
             cls = "removed-rule-left" if rules else "removed"
+        elif rid in nots and not rules and any(r["stamp"] != new["stamp"] for r in stamped_not):
+            cls = "not-a-rule-changed"
         elif rid in nots and not rules:
             cls = "not-a-rule"
         elif old is None:

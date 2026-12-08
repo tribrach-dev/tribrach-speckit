@@ -97,14 +97,17 @@ def success : Rule model :=
     holds := fun _ _ a => a.phase == .succeeded
     requirements := [req "FR-001" "67a8e06eaa28e7fc"] }
 
-/-- FR-002, read from a list of codes, so the widened version is one argument away. -/
-def retryCodes (codes : List Code) (stamp : String) : Rule model :=
+/-- FR-002, read from a list of codes, so the widened version is one
+argument away. Each use records its stamps itself, spelled out, so the
+drift hook finds them without building. -/
+def retryCodes (codes : List Code) : Rule model :=
   { name := "Transient errors are retried", plain := "A request that failed with a transient gateway error is retried, at most twice."
     applies := fun b o => b.phase == .waiting && b.retries.val < 2 && (match o with | .answer c => codes.contains c | _ => false)
-    holds := fun _ _ a => a.phase == .retrying
-    requirements := [req "FR-002" stamp, req "US1-AS1" "c9248f1854af2b2d"] }
+    holds := fun _ _ a => a.phase == .retrying }
 
-def retryTransient : Rule model := retryCodes [.e502, .e503, .e520, .e524] "6b86eba906ea76f9"
+def retryTransient : Rule model :=
+  { retryCodes [.e502, .e503, .e520, .e524] with
+    requirements := [req "FR-002" "6b86eba906ea76f9", req "US1-AS1" "c9248f1854af2b2d"] }
 
 def certificateFinal : Rule model :=
   { name := "A bad certificate is final", plain := "A request that failed with an invalid origin certificate (526) is never retried."
@@ -175,8 +178,14 @@ retries 526 and 527 as well. FR-003 says 526 is never retried, and FR-004
 says a failure the client won't retry under FR-002 as written is
 reported: two conflicts, both first seen on a 526. -/
 
+/-- The stamp of FR-002 in `../spec.edited.md`. Named, not spelled out in
+`req`, so the drift hook (which reads `req "ID" "stamp"` in every file)
+doesn't take this negative example for a rule of `../spec.md`. -/
+def editedStamp : String := "1813d6ba7d02f35c"
+
 def retryWidened : Rule model :=
-  retryCodes [.e502, .e503, .e520, .e524, .e526, .e527] "1813d6ba7d02f35c"
+  { retryCodes [.e502, .e503, .e520, .e524, .e526, .e527] with
+    requirements := [req "FR-002" editedStamp, req "US1-AS1" "c9248f1854af2b2d"] }
 
 def widened : Setup model := base [success, retryWidened, certificateFinal, reportFailure, retrySends]
 
