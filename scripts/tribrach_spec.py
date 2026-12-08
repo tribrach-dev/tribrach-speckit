@@ -124,9 +124,11 @@ def _list_start(t):
     return bool(re.match(r"[-*+] |[0-9]+[.)] ", t))
 
 
-def read_spec(md):
+def read_spec(md, wrap=True):
     """Every requirement in a spec, in order: id, text, stamp, unclear. A
-    requirement runs on over wrapped lines (Tribrach.Spec.read)."""
+    requirement runs on over wrapped lines (Tribrach.Spec.read). wrap=False
+    reads first lines only, as readers before 0.2.0 did: drift uses it to
+    tell a stamp the old reader wrote from an edited requirement."""
     story, fence, comment, cont, found = None, False, False, False, []
     for line in md.split("\n"):
         t = line.strip(WS)
@@ -151,7 +153,7 @@ def read_spec(md):
             elif sc:
                 found.append({"id": f"US{story}-AS{sc[0]}", "text": sc[1]})
                 cont = True
-            elif cont and (line[:1] in (" ", "\t") or not _list_start(t)):
+            elif wrap and cont and (line[:1] in (" ", "\t") or not _list_start(t)):
                 found[-1]["text"] += " " + t
             else:
                 cont = False
@@ -309,7 +311,9 @@ def drift(root, only=None):
         if only is not None and feat.resolve() not in only:
             continue
         spec = feat / "spec.md"
-        reqs = {r["id"]: r for r in read_spec(spec.read_text(encoding="utf-8"))}
+        md = spec.read_text(encoding="utf-8")
+        reqs = {r["id"]: r for r in read_spec(md)}
+        first_line = {r["id"]: r["stamp"] for r in read_spec(md, wrap=False)}
         for ref in recorded_refs(feat / "tribrach"):
             r = reqs.get(ref["id"])
             rel = os.path.relpath(ref["file"], root)
@@ -317,6 +321,12 @@ def drift(root, only=None):
                 findings.append({"code": "TRK0102", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
                                  "reason": f"{rel}:{ref['line']} records {ref['id']}, which {os.path.relpath(spec, root)} no longer has",
                                  "fix": "remove the ref (or the rule), or put the requirement back"})
+            elif r["stamp"] != ref["stamp"] and ref["stamp"] == first_line.get(ref["id"]):
+                findings.append({"code": "TRK0101", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
+                                 "was": ref["stamp"], "now": r["stamp"], "text": r["text"], "restamp": True,
+                                 "reason": f"{ref['id']} wraps over several lines and the rule at {rel}:{ref['line']} holds the stamp of its first line only, "
+                                           "written before 0.2.0 read whole requirements",
+                                 "fix": f"check the rule also covers the requirement's later lines, then record req \"{ref['id']}\" \"{r['stamp']}\" (a one-time re-stamp)"})
             elif r["stamp"] != ref["stamp"]:
                 findings.append({"code": "TRK0101", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
                                  "was": ref["stamp"], "now": r["stamp"], "text": r["text"],

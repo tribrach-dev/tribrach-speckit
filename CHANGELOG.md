@@ -33,6 +33,10 @@
   (core `Tribrach.Spec`, conformance case `wrapped`), so editing the second
   line of a wrapped requirement is drift. Stamps of one-line requirements
   don't change.
+  **One-time re-stamp:** a rule written before this release holds the stamp
+  of a wrapped requirement's first line only, so `check` reports it once as
+  TRK0101 with a re-stamp hint (`restamp: true` in JSON). Check the rule
+  also covers the later lines, then record the new stamp.
 - Windows: commands run the script with the Python Spec Kit found for the
   machine instead of a hard-coded `python3` (the Microsoft Store alias).
 - `feature` finds the feature without a feature branch (a named folder,

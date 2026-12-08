@@ -87,6 +87,27 @@ class Drift(unittest.TestCase):
         spec.write_text("\n".join(l for l in spec.read_text().splitlines() if "**FR-004**" not in l))
         self.assertEqual([(f["code"], f["id"]) for f in ts.drift(proj)], [("TRK0102", "FR-004")])
 
+    def wrap_fr004(self, tail):
+        proj = copy_example()
+        spec = proj / "specs" / "001-catalog-trust" / "spec.md"
+        spec.write_text(spec.read_text().replace(
+            "whose checksum did not match.", "whose checksum did not match.\n  " + tail))
+        return proj
+
+    def test_first_line_stamp_asks_for_a_one_time_restamp(self):
+        # A rule stamped before 0.2.0 holds the stamp of a wrapped
+        # requirement's first line: TRK0101 says so instead of "changed".
+        found = ts.drift(self.wrap_fr004("Refusals are logged."))
+        self.assertEqual([(f["code"], f["id"], f.get("restamp")) for f in found], [("TRK0101", "FR-004", True)])
+        self.assertIn("one-time re-stamp", found[0]["fix"])
+
+    def test_an_edited_wrapped_requirement_is_ordinary_drift(self):
+        proj = self.wrap_fr004("Refusals are logged.")
+        spec = proj / "specs" / "001-catalog-trust" / "spec.md"
+        spec.write_text(spec.read_text().replace("MUST NOT install", "MUST NOT unpack"))
+        found = ts.drift(proj)
+        self.assertEqual([(f["code"], f["id"], f.get("restamp")) for f in found], [("TRK0101", "FR-004", None)])
+
     def test_suffixed_id_drifts(self):
         proj = copy_example()
         feat = proj / "specs" / "001-catalog-trust"
