@@ -251,6 +251,58 @@ class Pins(unittest.TestCase):
         self.assertTrue(ts.ACTION_REF.endswith("@v" + version))
 
 
+class Watch(unittest.TestCase):
+    """The daily watch: both workflows, pinned, and baselines: positive and negative."""
+
+    def test_workflow_writes_both(self):
+        proj = copy_example()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ts.workflow(proj), 0)
+        watch = (proj / ".github" / "workflows" / "tribrach-watch.yml").read_text()
+        self.assertTrue((proj / ".github" / "workflows" / "tribrach-spec.yml").exists())
+        self.assertIn(f"tribrach-dev/tribrach/actions/regression-watch@{ts.CORE_REV}", watch)
+        self.assertIn(f"uses: {ts.PATHS_ACTION_REF}", watch)
+        self.assertIsNone(re.search(r"\{\{[A-Z_]+\}\}", watch))
+        cron = re.search(r'cron: "([^"]+)"', watch).group(1)
+        self.assertEqual(cron, ts.watch_cron(proj))
+        minute, hour = cron.split()[:2]
+        self.assertTrue(1 <= int(minute) <= 59 and hour == "6")
+        # The example commits no baseline, so the watch would skip it: say so.
+        self.assertIn("TRK0801 specs/001-catalog-trust", out.getvalue())
+
+    def test_baseline_present_is_quiet(self):
+        proj = copy_example()
+        (proj / "specs" / "001-catalog-trust" / "tribrach" / "EVIDENCE.json").write_text("{}")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            ts.workflow(proj)
+        self.assertNotIn("TRK0801", out.getvalue())
+
+    def test_existing_workflows_kept(self):
+        proj = copy_example()
+        wf = proj / ".github" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "tribrach-watch.yml").write_text("mine\n")
+        with redirect_stdout(io.StringIO()):
+            ts.workflow(proj)
+        self.assertEqual((wf / "tribrach-watch.yml").read_text(), "mine\n")
+        self.assertTrue((wf / "tribrach-spec.yml").exists())
+
+    def test_baseline_needs_lake(self):
+        proj = copy_example()
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = ""
+        err = io.StringIO()
+        try:
+            with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                code = ts.baseline(proj, ts.features(proj))
+        finally:
+            os.environ["PATH"] = old
+        self.assertEqual(code, 2)
+        self.assertIn("TRK0401", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
 
