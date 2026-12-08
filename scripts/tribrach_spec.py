@@ -6,6 +6,7 @@ and the stamp follow core's conformance cases (tests/conformance/spec.json
 in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
 --spec` agree on every requirement and stamp.
 
+    tribrach_spec.py feature [FEATURE_DIR] [--root DIR]
     tribrach_spec.py requirements SPEC.md [--json]
     tribrach_spec.py drift [FEATURE_DIR ...] [--root DIR] [--hook] [--json]
     tribrach_spec.py links [--root DIR] [--json]
@@ -35,7 +36,7 @@ import tempfile
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "55c677a32ead250f21ca48e8e4a4dce36e48c41c"
+CORE_REV = "cea57f747a999fa5c9598807be2e48d47e5fae53"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.2.0"
 # The every-path check in CI (paths/action.yml at the same tag).
@@ -119,29 +120,41 @@ def _story(t):
     return int(m.group(1)) if m else None
 
 
+def _list_start(t):
+    return bool(re.match(r"[-*+] |[0-9]+[.)] ", t))
+
+
 def read_spec(md):
-    """Every requirement in a spec, in order: id, text, stamp, unclear."""
-    story, fence, comment, found = None, False, False, []
+    """Every requirement in a spec, in order: id, text, stamp, unclear. A
+    requirement runs on over wrapped lines (Tribrach.Spec.read)."""
+    story, fence, comment, cont, found = None, False, False, False, []
     for line in md.split("\n"):
         t = line.strip(WS)
         if comment:
-            comment = "-->" not in t
+            comment, cont = "-->" not in t, False
         elif t.startswith("```") or t.startswith("~~~"):
-            fence = not fence
+            fence, cont = not fence, False
         elif fence:
             pass
         elif t.startswith("<!--"):
-            comment = "-->" not in t
+            comment, cont = "-->" not in t, False
         elif t.startswith("#"):
-            story = _story(t)
+            story, cont = _story(t), False
+        elif not t:
+            cont = False
         else:
             r = _requirement_line(t)
+            sc = _scenario_line(t) if not r and story is not None else None
             if r:
                 found.append({"id": r[0], "text": r[1]})
-            elif story is not None:
-                sc = _scenario_line(t)
-                if sc:
-                    found.append({"id": f"US{story}-AS{sc[0]}", "text": sc[1]})
+                cont = True
+            elif sc:
+                found.append({"id": f"US{story}-AS{sc[0]}", "text": sc[1]})
+                cont = True
+            elif cont and (line[:1] in (" ", "\t") or not _list_start(t)):
+                found[-1]["text"] += " " + t
+            else:
+                cont = False
     for r in found:
         r["stamp"] = stamp(r["text"])
         r["unclear"] = "[NEEDS CLARIFICATION" in r["text"]
@@ -191,6 +204,64 @@ def check_refs(reqs, rules, not_rules, path):
 REF = re.compile(r'req\s+"([A-Z][A-Z0-9-]*[a-z]*)"\s+"([0-9a-f]{16})"')
 DEF = re.compile(r"^\s*(?:private\s+|protected\s+)?(?:def|abbrev|theorem)\s+([A-Za-z_][A-Za-z0-9_.']*)")
 NAMESPACE = re.compile(r"^\s*namespace\s+(\S+)")
+
+
+def write_lf(path, text):
+    """Write text with LF line endings on every platform, so generated files
+    don't flip to CRLF on Windows (git warns on every one)."""
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def find_root(start=None):
+    """The Spec Kit project: the nearest folder at or above `start` (default
+    the working directory) holding .specify/, else the project this script
+    is installed in (.specify/extensions/tribrach/scripts), else `start`."""
+    start = (start or pathlib.Path.cwd()).resolve()
+    for d in (start, *start.parents):
+        if (d / ".specify").is_dir():
+            return d
+    if HERE.parent.parent.name == "extensions" and HERE.parent.parent.parent.name == ".specify":
+        return HERE.parents[3]
+    return start
+
+
+def feature_paths(root, named=None):
+    """FEATURE_DIR and FEATURE_SPEC without needing a feature branch: a named
+    folder, SPECIFY_FEATURE_DIRECTORY, .specify/feature.json, the git branch
+    (specs/<branch>), or the only feature. None when it can't tell."""
+    def ok(d):
+        d = pathlib.Path(d)
+        d = d if d.is_absolute() else root / d
+        return d.resolve() if (d / "spec.md").is_file() else None
+
+    tried = []
+    if named:
+        tried.append(ok(named) or ok(pathlib.Path("specs") / named))
+    if os.environ.get("SPECIFY_FEATURE_DIRECTORY"):
+        tried.append(ok(os.environ["SPECIFY_FEATURE_DIRECTORY"]))
+    try:
+        fd = json.loads((root / ".specify" / "feature.json").read_text(encoding="utf-8")).get("feature_directory")
+        if fd:
+            tried.append(ok(fd))
+    except (OSError, ValueError, AttributeError):
+        pass
+    branch = os.environ.get("SPECIFY_FEATURE")
+    if not branch:
+        try:
+            branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True,
+                                    text=True, check=True).stdout.strip()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            branch = None
+    if branch and branch != "HEAD":
+        tried.append(ok(pathlib.Path("specs") / branch))
+    specs = sorted(root.glob("specs/*/spec.md"))
+    if len(specs) == 1:
+        tried.append(specs[0].parent.resolve())
+    for d in tried:
+        if d:
+            return {"FEATURE_DIR": str(d), "FEATURE_SPEC": str(d / "spec.md")}
+    return None
 
 
 def features(root):
@@ -375,7 +446,7 @@ def hook(root):
     if digest != last:
         try:
             state.parent.mkdir(parents=True, exist_ok=True)
-            state.write_text(digest + "\n")
+            write_lf(state, digest + "\n")
         except OSError:
             pass
         if msg:
@@ -420,14 +491,14 @@ def scaffold(feat, force=False):
     subs = {"NAME": name, "FEATURE": feat.name, "CORE_REV": CORE_REV, "REQUIREMENTS": listing or "  (none found)"}
     for src in sorted((TEMPLATES / "project").iterdir()):
         base = src.name.replace("Rules", name).removesuffix(".tmpl")
-        dst = proj / ("." + base if base == "gitignore" else base)
+        dst = proj / ("." + base if base in ("gitignore", "gitattributes") else base)
         text = src.read_text(encoding="utf-8")
         for k, v in subs.items():
             text = text.replace("{{" + k + "}}", v)
         if dst.exists() and not force:
             continue
-        dst.write_text(text, encoding="utf-8")
-    (proj / "lean-toolchain").write_text(LEAN_TOOLCHAIN + "\n")
+        write_lf(dst, text)
+    write_lf(proj / "lean-toolchain", LEAN_TOOLCHAIN + "\n")
     print(f"wrote {proj}: {name}.lean lists {len(reqs)} requirements with their stamps")
     return 0
 
@@ -450,8 +521,14 @@ def check(root, feats):
         if lake is None:
             print("TRK0401 lake isn't on PATH; Lean: none; fix: install elan (https://github.com/leanprover/elan)", file=sys.stderr)
             return 2
-        for cmd in (["lake", "build"], ["lake", "exe", "cards", "--spec", "../spec.md", "--require-current"],
-                    ["lake", "exe", "cards", "conflicts"]):
+        cmds = [["lake", "build"], ["lake", "exe", "cards", "--spec", "../spec.md", "--require-current"],
+                ["lake", "exe", "cards", "conflicts"]]
+        # The committed pages reviewers read without Lean must be current.
+        if (proj / "RULES.md").exists():
+            cmds.append(["lake", "exe", "cards", "--check", "RULES.md"])
+        if (proj / "SPEC-CHECK.md").exists():
+            cmds.append(["lake", "exe", "cards", "--spec", "../spec.md", "--check", "SPEC-CHECK.md"])
+        for cmd in cmds:
             if run(cmd, proj) != 0:
                 status = 1
                 if cmd[:2] == ["lake", "build"]:
@@ -487,7 +564,7 @@ def workflow(root, force=False):
         text = (TEMPLATES / template).read_text(encoding="utf-8")
         for k, v in subs.items():
             text = text.replace("{{" + k + "}}", v)
-        dst.write_text(text, encoding="utf-8")
+        write_lf(dst, text)
         print(f"wrote {os.path.relpath(dst, root)}: {what}")
     missing = [f for f in features(root) if not (f / "tribrach" / "EVIDENCE.json").exists()]
     for f in missing:
@@ -515,7 +592,7 @@ def baseline(root, feats):
             sys.stderr.write(out.stderr)
             status = 1
             continue
-        (proj / "EVIDENCE.json").write_text(out.stdout, encoding="utf-8")
+        write_lf(proj / "EVIDENCE.json", out.stdout)
         print(f"wrote {os.path.relpath(proj / 'EVIDENCE.json', root)}: commit it; the watch compares main with it")
     return status
 
@@ -622,6 +699,26 @@ def calls_findings(doc):
                 g.setdefault({"link": "links", "guard": "guards", "exempt": "exempt"}[d["directive"]], []).append(d["lean"])
         functions.append(g)
     found = guard_findings(functions)
+    # Public surface: in a file holding a linked function, every public
+    # function is linked itself or exempt from a rule linked in that file
+    # (replay only runs linked functions). Such an exemption counts as used.
+    by_id = {g["name"]: g for g in functions}
+    linked_in = {}
+    for f in doc["functions"]:
+        if f["id"] in by_id:
+            linked_in.setdefault(f["file"], set()).update(by_id[f["id"]].get("links", []))
+    surface = set()
+    for f in doc["functions"]:
+        g = by_id.get(f["id"])
+        rules = linked_in.get(f["file"], set())
+        if g is None or not f.get("public") or not rules or g.get("links"):
+            continue
+        used = set(g.get("exempt", [])) & rules
+        if used:
+            surface |= {(f["id"], x) for x in used}
+        else:
+            out.append({"code": "unbound-public", "function": f["id"], "file": f["file"]})
+    found = [x for x in found if not (x["code"] == "exempt-unused" and (x["caller"], x["lean"]) in surface)]
     unresolved = {}
     for u in doc.get("unresolved", []):
         unresolved[u["from"]] = unresolved.get(u["from"], 0) + 1
@@ -644,6 +741,9 @@ GUARD_CODES = {
                      f"couldn't follow; one may apply the check (Tribrach.calls: static calls only)"),
     "bad-annotation": ("TRK0705", True, lambda f, w: f"TRK0705 {w(f['function'])}: '{f['text']}' is not a Tribrach "
                        f"annotation ({f['error']}); fix: write tribrach:guard, link or exempt with one Lean name"),
+    "unbound-public": ("TRK0707", True, lambda f, w: f"TRK0707 {w(f['function'])} is public in a file with a linked "
+                       f"function but is neither linked nor exempt (Tribrach replays only linked functions); fix: link it "
+                       f"to the Lean definition it computes, or mark it tribrach:exempt with the rule and say why"),
     "duplicate-id": ("TRK0705", True, lambda f, w: f"TRK0705 two functions have the id {f['function']}; "
                      f"fix: report the extractor's bug (ids must be unique)"),
 }
@@ -969,12 +1069,12 @@ def main(argv):
     args = list(argv)
     flag = lambda f: f in args and (args.remove(f) or True)
     as_json, force, is_hook, fail = flag("--json"), flag("--force"), flag("--hook"), flag("--fail")
-    root = pathlib.Path.cwd()
+    root = None
     if "--root" in args:
         i = args.index("--root")
-        root = pathlib.Path(args[i + 1])
+        root = pathlib.Path(args[i + 1]).resolve()
         del args[i:i + 2]
-    root = root.resolve()
+    root = root or find_root()
     base = None
     if "--base" in args:
         i = args.index("--base")
@@ -984,6 +1084,16 @@ def main(argv):
         print(__doc__)
         return 2
     cmd, rest = args[0], args[1:]
+    if cmd == "feature" and len(rest) <= 1:
+        found = feature_paths(root, rest[0] if rest else None)
+        if found is None:
+            names = [p.parent.relative_to(root).as_posix() for p in sorted(root.glob("specs/*/spec.md"))]
+            print("TRK0104 can't tell which feature to use (no feature branch, SPECIFY_FEATURE_DIRECTORY or "
+                  ".specify/feature.json; Tribrach.Spec reads one spec.md); fix: name the feature folder, one of: "
+                  + (", ".join(names) or "none yet, so run the specify step first"), file=sys.stderr)
+            return 1
+        print(json.dumps(found))
+        return 0
     if cmd == "requirements" and len(rest) == 1:
         reqs = read_spec(pathlib.Path(rest[0]).read_text(encoding="utf-8"))
         if as_json:

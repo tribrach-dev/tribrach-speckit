@@ -107,9 +107,73 @@ class Drift(unittest.TestCase):
             self.assertEqual(ts.scaffold(feat), 0)
         self.assertTrue((feat / "tribrach" / "New.lean").exists())
         self.assertTrue((feat / "tribrach" / ".gitignore").exists())
+        self.assertIn("eol=lf", (feat / "tribrach" / ".gitattributes").read_text())
+        for f in (feat / "tribrach").iterdir():
+            if f.is_file():
+                self.assertNotIn(b"\r", f.read_bytes(), f.name)
         self.assertIn(ts.CORE_REV, (feat / "tribrach" / "lakefile.toml").read_text())
         self.assertEqual(ts.recorded_refs(feat / "tribrach"), [])
         self.assertEqual(ts.drift(proj), [])
+
+
+class WrappedRequirements(unittest.TestCase):
+    """Spec Kit wraps long requirements: an edit to a continuation line is
+    drift (core tests/conformance/spec.json, case wrapped)."""
+
+    SPEC = ("- **FR-001**: System MUST refuse an archive whose checksum\n"
+            "  does not match the catalogue's.\n"
+            "- **FR-002**: System MUST log each refusal.\n")
+
+    def test_continuation_is_part_of_the_text(self):
+        reqs = ts.read_spec(self.SPEC)
+        self.assertEqual([r["text"] for r in reqs],
+                         ["System MUST refuse an archive whose checksum does not match the catalogue's.",
+                          "System MUST log each refusal."])
+
+    def test_editing_a_continuation_line_changes_the_stamp(self):
+        before = ts.read_spec(self.SPEC)[0]["stamp"]
+        after = ts.read_spec(self.SPEC.replace("does not match", "matches"))[0]["stamp"]
+        self.assertNotEqual(before, after)
+
+    def test_rewrapping_keeps_the_stamp(self):
+        one_line = self.SPEC.replace("checksum\n  does", "checksum does")
+        self.assertEqual(ts.read_spec(one_line)[0]["stamp"], ts.read_spec(self.SPEC)[0]["stamp"])
+
+    def test_crlf_spec_reads_the_same(self):
+        self.assertEqual(ts.read_spec(self.SPEC.replace("\n", "\r\n")), ts.read_spec(self.SPEC))
+
+
+class Feature(unittest.TestCase):
+    """Rules step 1 without a feature branch."""
+
+    def project(self, *names):
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / ".specify").mkdir()
+        for n in names:
+            (d / "specs" / n).mkdir(parents=True)
+            (d / "specs" / n / "spec.md").write_text("- **FR-001**: x\n")
+        return d
+
+    def test_the_only_feature(self):
+        d = self.project("001-a")
+        self.assertEqual(ts.feature_paths(d)["FEATURE_DIR"], str((d / "specs" / "001-a").resolve()))
+
+    def test_named_feature_json_and_ambiguous(self):
+        d = self.project("001-a", "002-b")
+        self.assertIsNone(ts.feature_paths(d))
+        self.assertTrue(ts.feature_paths(d, "002-b")["FEATURE_SPEC"].endswith("spec.md"))
+        (d / ".specify" / "feature.json").write_text('{"feature_directory": "specs/001-a"}')
+        self.assertTrue(ts.feature_paths(d)["FEATURE_DIR"].endswith("001-a"))
+        err = io.StringIO()
+        (d / ".specify" / "feature.json").unlink()
+        with redirect_stderr(err), redirect_stdout(io.StringIO()):
+            self.assertEqual(ts.main(["feature", "--root", str(d)]), 1)
+        self.assertIn("TRK0104", err.getvalue())
+        self.assertIn("specs/002-b", err.getvalue())
+
+    def test_root_is_found_from_a_subfolder(self):
+        d = self.project("001-a")
+        self.assertEqual(ts.find_root(d / "specs" / "001-a"), d.resolve())
 
 
 class Hook(unittest.TestCase):

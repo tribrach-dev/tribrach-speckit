@@ -29,6 +29,25 @@
 - README: installing only copies files; the extension takes effect in the
   pull request that commits them.
 
+- Wrapped requirements: a requirement runs on over its continuation lines
+  (core `Tribrach.Spec`, conformance case `wrapped`), so editing the second
+  line of a wrapped requirement is drift. Stamps of one-line requirements
+  don't change.
+- Windows: commands run the script with the Python Spec Kit found for the
+  machine instead of a hard-coded `python3` (the Microsoft Store alias).
+- `feature` finds the feature without a feature branch (a named folder,
+  `SPECIFY_FEATURE_DIRECTORY`, `.specify/feature.json`, the branch, or the
+  only feature; TRK0104 asks which); the rules command uses it. The script
+  finds the project from any subfolder.
+- The rules command's proof recipe works for operations that ignore part of
+  the state (`simp only [step]` before the split).
+- Core pin cea57f7: `guards` also reports `unbound-public` (TRK0707): in a
+  file holding a linked function, a public function must be linked or
+  exempt, since only linked functions are replayed.
+- Generated files are written with LF, and scaffolded projects get a
+  `.gitattributes`; `check` also fails on a stale `RULES.md` or
+  `SPEC-CHECK.md`.
+
 ## 0.1.0 (2026-12-06)
 
 - `/speckit.tribrach.rules`: proved Lean rules from a spec's requirements

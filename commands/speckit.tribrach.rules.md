@@ -1,8 +1,7 @@
 ---
 description: "Write proved Lean rules from the spec's requirements and acceptance scenarios, and raise contradictions and open cases as questions"
 scripts:
-  sh: ../../scripts/bash/check-prerequisites.sh --json --paths-only
-  ps: ../../scripts/powershell/check-prerequisites.ps1 -Json -PathsOnly
+  py: scripts/tribrach_spec.py feature
 ---
 
 # Rules from the spec
@@ -24,12 +23,22 @@ requirements to start with).
 
 1. Run `{SCRIPT}` from the repository root and read `FEATURE_DIR` and
    `FEATURE_SPEC` from its JSON. Every path below is relative to
-   `FEATURE_DIR`.
+   `FEATURE_DIR`. It needs no feature branch: it takes a feature folder
+   if you add one (for example `specs/001-feature`, when the user named the
+   feature), else `SPECIFY_FEATURE_DIRECTORY`, `.specify/feature.json`, the
+   branch, or the only feature there is. If it prints TRK0104, ask the user
+   which of the listed features to use and run it again with that folder.
+
+Python: the command in step 1 starts with the Python Spec Kit found on this
+machine. Use that same interpreter wherever a step below says `PY`
+(`python3` on macOS and Linux; on Windows usually `py -3` or `python`,
+never the Microsoft Store `python3` alias, which only prints an install
+hint).
 
 2. List the requirements and their stamps:
 
    ```bash
-   python3 .specify/extensions/tribrach/scripts/tribrach_spec.py requirements "$FEATURE_SPEC"
+   PY .specify/extensions/tribrach/scripts/tribrach_spec.py requirements "$FEATURE_SPEC"
    ```
 
    Each line is `req "ID" "STAMP"` and the text. Ids are the spec's own
@@ -42,7 +51,7 @@ requirements to start with).
    top of the rules file):
 
    ```bash
-   python3 .specify/extensions/tribrach/scripts/tribrach_spec.py scaffold "$FEATURE_DIR"
+   PY .specify/extensions/tribrach/scripts/tribrach_spec.py scaffold "$FEATURE_DIR"
    ```
 
    It needs `lake` (install [elan](https://github.com/leanprover/elan) if
@@ -58,9 +67,23 @@ requirements to start with).
      describes it. Where the spec says something is refused, record that in
      the state (a `refused` flag) rather than doing nothing silently.
    - **safe**: what must always hold, from the MUST / MUST NOT requirements.
-   Then prove `preserves` (every operation keeps `safe`). With finite
-   fields, case analysis closes it: `obtain` the state's fields, `cases`
-   each and the operation, then `decide`. Never use `sorry` or `axiom`.
+   Then prove `preserves` (every operation keeps `safe`) by cases.
+   `decide` proves a goal only when nothing in it is a variable (otherwise
+   Lean says "Expected type must not contain free variables"), so for each
+   operation:
+   - `intro o s h`, `obtain` the state's fields, then `cases o with` one
+     arm per operation;
+   - start the arm with `simp only [step]`, so the goal mentions only the
+     fields the new state is built from (an operation that ignores some of
+     the state, such as `| .choose p, _ => { preset := p }`, no longer
+     mentions it);
+   - split what is left (the operation's arguments and the fields still in
+     the goal; an `Option` with `cases x with | none => … | some v => …`)
+     and finish with `decide`. If the goal needs `h`, `revert h` first and
+     split every field it mentions. An operation that leaves the state
+     unchanged closes with `exact h`.
+   The example's `preserves` (`examples/catalog-trust` in tribrach-speckit)
+   follows this pattern. Never use `sorry` or `axiom`.
 
 5. Write one rule per requirement or acceptance scenario that is about
    behaviour:
