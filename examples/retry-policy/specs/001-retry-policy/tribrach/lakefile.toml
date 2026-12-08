@@ -1,0 +1,18 @@
+name = "retry-policy"
+defaultTargets = ["RetryPolicy", "cards", "report"]
+
+[[require]]
+name = "tribrach"
+git = "https://github.com/tribrach-dev/tribrach"
+rev = "69bdca4f107c24dcf5c00952fc2091c3b92d827e"
+
+[[lean_lib]]
+name = "RetryPolicy"
+
+[[lean_exe]]
+name = "cards"
+root = "Main"
+
+[[lean_exe]]
+name = "report"
+root = "Report"

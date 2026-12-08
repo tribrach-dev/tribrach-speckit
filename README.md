@@ -116,6 +116,7 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0102 | A rule records a requirement the spec no longer has |
 | TRK0103 | Two requirements share an id |
 | TRK0104 | No feature branch or feature.json, and more than one feature: name the folder |
+| TRK0105 | A requirement declared not a rule changed since its entry was written |
 | TRK0201 | A linked Go/Swift function has no readable manifest above it |
 | TRK0202 | A linked function names a Lean definition the manifest doesn't link |
 | TRK0203 | The Lean definition changed since the function was checked against it |
@@ -133,6 +134,8 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0707 | A public function next to a linked one is neither linked nor exempt |
 | TRK0801 | A feature has no evidence baseline, so the daily watch skips it (`tribrach_spec.py baseline`) |
 | TRK0802 | A feature's rules don't build, so `baseline` has nothing to record |
+| TRK0901 | `choices` can't read the pull request's comments (pass `--pr N` with gh signed in, or `--comments FILE`) |
+| TRK0902 | A "Which wins?" card is open on the pull request |
 
 Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
 `lake exe cards`.
@@ -175,6 +178,33 @@ evidence now refutes), and the spec changes comment only informs. Set
 `spec-changes: fail` to fail when one of the first four needs a look, and
 add `weaker` to `fail-on` to fail when evidence gets weaker, such as a
 requirement edited without its rule being read again.
+
+### Which wins?
+
+Some findings only a person can settle: two rules that can't both hold in
+some situation (the conflict check), or a requirement declared not a rule
+whose text changed (a scope limit such as "no preset is part of this
+feature" flipped to "a preset is"). The comment then carries a card with
+lettered options, derived from the finding alone (no model writes them):
+
+| Finding | Options |
+| --- | --- |
+| This pull request edited one side of a conflict | A keep the other (revert the edit), B the edited requirement wins (change the other, its rule and the code), C narrow the edited one, D discuss first |
+| A conflict between requirements this pull request didn't edit | either one wins, or discuss |
+| A not-a-rule requirement changed | intended (record the new text), not intended (revert), it's behaviour now (write a rule) |
+
+Someone with write access replies `/tribrach choose A` (add the card's
+number when there are several), and the conversation workflow
+(`tribrach-converse.yml`, written by `/speckit.tribrach.ci`) acknowledges it
+with a choice record. `tribrach_spec.py choices specs/<feature> --pr <N>`
+writes it into the spec's `## Clarifications`, the place Spec Kit keeps
+decisions, with who chose, when, the comment and the stamps, and restamps
+an "intended" not-a-rule entry itself. The check stays red (TRK0902) until
+the follow-up the choice names is pushed and the finding is gone.
+
+Not-a-rule entries record the stamp of their text, `notRule "FR-009"
+"<stamp>" "why"`, so editing one is drift too (TRK0105). Entries written as
+`("FR-009", "why")` still work, unstamped.
 
 Reviews of rule cards without Lean
 go in `tribrach/rules.reviews.json` (`tribrach.rule-reviews.v1`); the cards
@@ -256,6 +286,14 @@ contradicts checksum-first (conflict), four seeded bugs, a Go function
 whose stamp went stale, and in both Go and Rust a path that reads the
 catalogue without the trust check. The search also answers a question the spec leaves
 open. See its README.
+
+[examples/retry-policy](examples/retry-policy) is the "Which wins?" demo: an
+HTTP client's retry policy where widening FR-002 to "520 to 527" makes its
+rule retry an invalid certificate (526), which FR-003 forbids and FR-004
+reports, and where flipping FR-009, a scope limit declared not a rule,
+asks whether the change is meant. Its `check.sh` builds the cards, records
+an answer in the spec's Clarifications, and checks the spec is current
+after.
 
 ## License
 

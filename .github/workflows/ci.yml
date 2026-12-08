@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REV: cea57f747a999fa5c9598807be2e48d47e5fae53
+  CORE_REV: 69bdca4f107c24dcf5c00952fc2091c3b92d827e
   TRIBRACH_GO_REV: bdf15a66eaa134868ad02b7302a68a4f7e776c92
   TRIBRACH_RUST_REV: d989d55d5ea6a6c161cc34928c8e12b40e31e2d8
   SPEC_KIT_REF: v1.4.9
@@ -47,6 +47,11 @@ jobs:
           go-version: "1.24"
       - name: Build the catalogue trust rules (proofs) and check every page and negative case
         working-directory: examples/catalog-trust/specs/001-catalog-trust/tribrach
+        run: |
+          lake build
+          ./check.sh
+      - name: The retry policy ("Which wins?" cards, Clarifications) builds and every negative case holds
+        working-directory: examples/retry-policy/specs/001-retry-policy/tribrach
         run: |
           lake build
           ./check.sh
@@ -187,9 +192,15 @@ jobs:
           test -f .specify/extensions/tribrach/templates/tribrach-config.template.yml
 
   spec-check:
-    # The action on this repository's own example: a sticky comment with a
-    # card per requirement on each pull request.
+    # The action on this repository's own examples: a sticky comment with a
+    # card per requirement on each pull request, and a "Which wins?" card
+    # when a pull request makes two rules conflict (answered with
+    # /tribrach choose, see converse.yml).
     if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [catalog-trust, retry-policy]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -200,5 +211,5 @@ jobs:
           fetch-depth: 0
       - uses: ./
         with:
-          root: examples/catalog-trust
-          feature: examples/catalog-trust/specs/001-catalog-trust
+          root: examples/${{ matrix.example }}
+          feature: examples/${{ matrix.example }}/specs/001-${{ matrix.example }}

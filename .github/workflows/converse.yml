@@ -1,0 +1,23 @@
+# This repository's own copy of templates/converse.yml (CORE_REV filled in). Answers
+# `/tribrach` commands in pull request comments from the spec check's own
+# results: why it failed, the fix, and `/tribrach choose X` on a
+# "Which wins?" card, which records a person's choice (people with write
+# access only). Record it in the spec with
+#   python3 .specify/extensions/tribrach/scripts/tribrach_spec.py choices specs/<feature> --pr <N>
+# It checks out and builds nothing, so it is safe on public repositories.
+name: Tribrach conversation
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  answer:
+    if: contains(github.event.comment.body, '/tribrach') && github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: tribrach-dev/tribrach/actions/converse@69bdca4f107c24dcf5c00952fc2091c3b92d827e
