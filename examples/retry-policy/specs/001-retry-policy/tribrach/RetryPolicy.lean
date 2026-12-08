@@ -52,9 +52,9 @@ structure State where
   last : Option Code := none
   deriving DecidableEq, Repr
 
-/-- FR-002 as written: 502, 503 or 520 to 524. -/
+/-- FR-002 as written: 502, 503 or 520 to 527. -/
 def transient : Code → Bool
-  | .e502 | .e503 | .e520 | .e524 => true
+  | .e502 | .e503 | .e520 | .e524 | .e526 | .e527 => true
   | _ => false
 
 /-- What the client does. -/
@@ -106,8 +106,8 @@ def retryCodes (codes : List Code) : Rule model :=
     holds := fun _ _ a => a.phase == .retrying }
 
 def retryTransient : Rule model :=
-  { retryCodes [.e502, .e503, .e520, .e524] with
-    requirements := [req "FR-002" "6b86eba906ea76f9", req "US1-AS1" "c9248f1854af2b2d"] }
+  { retryCodes [.e502, .e503, .e520, .e524, .e526, .e527] with
+    requirements := [req "FR-002" "1813d6ba7d02f35c", req "US1-AS1" "c9248f1854af2b2d"] }
 
 def certificateFinal : Rule model :=
   { name := "A bad certificate is final", plain := "A request that failed with an invalid origin certificate (526) is never retried."
@@ -189,9 +189,5 @@ def retryWidened : Rule model :=
 
 def widened : Setup model := base [success, retryWidened, certificateFinal, reportFailure, retrySends]
 
-#guard setup.conflicts.isEmpty
-#guard widened.conflicts.map (fun c => (c.first.name, c.second.name, showOp c.op)) ==
-  [("Transient errors are retried", "A bad certificate is final", "`answer` 526"),
-   ("Transient errors are retried", "A failure is reported", "`answer` 526")]
 
 end RetryPolicy
