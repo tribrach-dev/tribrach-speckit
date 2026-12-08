@@ -1,0 +1,74 @@
+name: Tribrach every-path check
+description: >-
+  One rule, every path: each function that reads data a rule guards
+  (tribrach:guard) must apply the rule's check, in every language the
+  project has a Tribrach checker for.
+author: tribrach-dev
+
+# Usage, after actions/checkout:
+#
+#   - uses: tribrach-dev/tribrach-speckit/paths@<tag or commit>
+#     with:
+#       root: .   # the Spec Kit project (default: the repository)
+#
+# The checkers are the versions this tag pins (`tribrach_spec.py pins`):
+# tribrach-vet for Go, `tribrach-rust calls` for Rust. Each is installed only
+# when the project has that language, and cached by its pinned commit.
+# Nothing here reads .specify/ beyond the optional tribrach-config.yml, so
+# the check works whether or not .specify/ is committed.
+
+inputs:
+  root:
+    description: The Spec Kit project's folder.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+      run: |
+        script="$GITHUB_ACTION_PATH/../scripts/tribrach_spec.py"
+        python3 "$script" pins >> "$GITHUB_OUTPUT"
+        langs=$(python3 "$script" languages --root "$ROOT" --json | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)))')
+        echo "languages=$langs" >> "$GITHUB_OUTPUT"
+        echo "Languages: ${langs:-none}"
+        echo "TRIBRACH_BIN=$RUNNER_TEMP/tribrach-bin" >> "$GITHUB_ENV"
+        echo "$RUNNER_TEMP/tribrach-bin" >> "$GITHUB_PATH"
+        echo "$RUNNER_TEMP/tribrach-bin/bin" >> "$GITHUB_PATH"
+
+    - if: contains(steps.find.outputs.languages, 'go')
+      uses: actions/setup-go@v5
+      with:
+        go-version: stable
+        cache: false
+    - if: contains(steps.find.outputs.languages, 'go')
+      id: go-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/tribrach-bin/tribrach-vet
+        key: tribrach-vet-${{ runner.os }}-${{ runner.arch }}-${{ steps.find.outputs.go }}
+    - if: contains(steps.find.outputs.languages, 'go') && steps.go-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REV: ${{ steps.find.outputs.go }}
+      run: GOBIN="$TRIBRACH_BIN" go install "github.com/tribrach-dev/tribrach-go/cmd/tribrach-vet@$REV"
+
+    - if: contains(steps.find.outputs.languages, 'rust')
+      id: rust-cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/tribrach-bin/bin/tribrach-rust
+        key: tribrach-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.find.outputs.rust }}
+    - if: contains(steps.find.outputs.languages, 'rust') && steps.rust-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REV: ${{ steps.find.outputs.rust }}
+      run: cargo install --locked --root "$TRIBRACH_BIN" --git https://github.com/tribrach-dev/tribrach-rust --rev "$REV" tribrach-rust
+
+    - shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+      run: python3 "$GITHUB_ACTION_PATH/../scripts/tribrach_spec.py" paths --root "$ROOT"

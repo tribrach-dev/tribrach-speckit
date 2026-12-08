@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: tribrach
   name: "Tribrach: proved rules from your spec"
-  version: "0.1.0"
+  version: "0.2.0"
   description: "Turn a spec's acceptance criteria into Lean rules with proofs, raise contradictions and open cases as questions, and catch spec-to-rule drift after every agent edit and on every pull request"
   author: tribrach-dev
   repository: https://github.com/tribrach-dev/tribrach-speckit

@@ -68,3 +68,12 @@ CatalogTrust.trusted`, and `tribrach-go exemptions` lists it for review.
 CI removes the `Trusted` call from `Downloadable` and expects `TRG1201`:
 the shape of a second endpoint or search route that forgot the shared
 check.
+
+The same shape in Rust: [rust/src/lib.rs](rust/src/lib.rs) guards
+`Catalog::entries`, `downloadable` applies `trusted`
+([rust/src/trust.rs](rust/src/trust.rs), linked) and `count` is exempt.
+`paths` runs `tribrach-rust calls` and checks its call graph; CI runs the
+`paths` action on this folder, then drops `trusted` from `downloadable` in
+a copy and expects the action to fail with `TRK0701`. The Rust function
+isn't stamped against the manifest: the every-path check needs no Lean
+build.
