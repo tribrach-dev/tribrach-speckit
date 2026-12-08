@@ -112,7 +112,7 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 
 | Code | Meaning |
 | --- | --- |
-| TRK0101 | A requirement changed since the rule recording it was written |
+| TRK0101 | A requirement changed since the rule recording it was written (or, once after 0.2.0, a wrapped requirement's rule holds its first-line stamp: re-stamp it) |
 | TRK0102 | A rule records a requirement the spec no longer has |
 | TRK0103 | Two requirements share an id |
 | TRK0104 | No feature branch or feature.json, and more than one feature: name the folder |
