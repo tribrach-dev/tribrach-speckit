@@ -8,8 +8,9 @@ scripts:
 
 Write `.github/workflows/tribrach-spec.yml`, which runs the Tribrach spec
 check for every feature that has a `tribrach/` project on each pull request,
-and `.github/workflows/tribrach-watch.yml`, which watches `main` on every push
-and once a day.
+`.github/workflows/tribrach-watch.yml`, which watches `main` on every push
+and once a day, and `.github/workflows/tribrach-converse.yml`, which answers
+`/tribrach` commands in pull request comments.
 
 ## User Input
 
@@ -33,6 +34,10 @@ $ARGUMENTS
    - a failing check when a requirement was edited without reading its rule
      again, or a rule lost evidence (the comment names the stamp to record);
    - annotations on the line of each stale stamp, in Lean, Go or Swift;
+   - a "Which wins?" card when two rules can't both hold or a requirement
+     declared not a rule changed: lettered options, answered by someone with
+     write access with `/tribrach choose X` (the conversation workflow
+     records it); the check stays red until the follow-up is pushed;
    - an `every-path` job: for the languages found in the project (or listed
      in `.specify/extensions/tribrach/tribrach-config.yml`), every function
      that reads data marked `tribrach:guard X` must reach the check linked

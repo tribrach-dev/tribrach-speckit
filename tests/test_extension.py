@@ -164,6 +164,97 @@ class WrappedRequirements(unittest.TestCase):
         self.assertEqual(ts.read_spec(self.SPEC.replace("\n", "\r\n")), ts.read_spec(self.SPEC))
 
 
+class NotRuleStamps(unittest.TestCase):
+    """A requirement declared not a rule records its stamp: editing it is drift."""
+
+    def test_a_changed_not_rule_is_trk0105(self):
+        proj = copy_example()
+        feat = proj / "specs" / "001-catalog-trust"
+        rules = feat / "tribrach" / "CatalogTrust.lean"
+        sc = next(r for r in ts.read_spec((feat / "spec.md").read_text()) if r["id"] == "SC-001")
+        rules.write_text(rules.read_text().replace('("SC-001", "a speed target, measured on a real install")',
+                                                   f'notRule "SC-001" "{sc["stamp"]}" "a speed target"'))
+        self.assertEqual(ts.drift(proj), [])
+        spec = feat / "spec.md"
+        spec.write_text(spec.read_text().replace("**SC-001**:", "**SC-001**: Never mind:"))
+        self.assertEqual([(f["code"], f["id"]) for f in ts.drift(proj)], [("TRK0105", "SC-001")])
+
+    def test_check_refs_reports_not_a_rule_changed(self):
+        reqs = ts.read_spec("- **FR-009**: A preset is part of this feature.\n")
+        out = ts.check_refs(reqs, [], [{"id": "FR-009", "why": "scope", "stamp": ts.stamp("No preset is part of this feature.")}], "spec.md")
+        self.assertEqual(out["requirements"][0]["status"], "not-a-rule-changed")
+        self.assertFalse(out["ok"])
+        unstamped = ts.check_refs(reqs, [], [{"id": "FR-009", "why": "scope"}], "spec.md")
+        self.assertEqual(unstamped["requirements"][0]["status"], "not-a-rule")
+
+
+def choice_comment(decision_id, letter, effect, reqs, by="octocat", at="2026-12-16T01:00:00Z", login="github-actions[bot]"):
+    import base64, gzip
+    rec = {"format": "tribrach.choice.v1",
+           "decision": {"id": decision_id, "kind": "conflict", "question": "FR-002 and FR-003 can't both hold.",
+                        "requirements": [{"id": i, "stamp": "0" * 16} for i in reqs]},
+           "option": {"letter": letter, "label": f"option {letter}", "effect": effect, "requirements": reqs[:1]},
+           "by": by, "at": at, "comment": f"https://github.com/o/r/pull/1#issuecomment-{letter}{at}", "pr": 1}
+    return {"user": {"login": login}, "body": "Recorded.\n\n<!-- tribrach-choice:" +
+            base64.b64encode(gzip.compress(json.dumps(rec).encode())).decode() + " -->"}
+
+
+class Choices(unittest.TestCase):
+    """A person's answer to a "Which wins?" card, written into Clarifications."""
+
+    SPEC = "# Feature\n\n## User Scenarios\n\n## Requirements\n\n- **FR-002**: a\n- **FR-003**: b\n"
+
+    def project(self, spec=None):
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / ".specify").mkdir()
+        feat = d / "specs" / "001-x"
+        (feat / "tribrach").mkdir(parents=True)
+        (feat / "spec.md").write_text(spec or self.SPEC)
+        return d, feat
+
+    def run_choices(self, d, feat, comments):
+        with redirect_stdout(io.StringIO()) as out:
+            ts.choices(d, feat, comments)
+        return out.getvalue()
+
+    def test_recorded_before_user_scenarios_and_only_once(self):
+        d, feat = self.project()
+        c = [choice_comment("conflict:FR-002+FR-003", "A", "revert", ["FR-002", "FR-003"])]
+        self.assertIn("recorded", self.run_choices(d, feat, c))
+        self.assertIn("already recorded", self.run_choices(d, feat, c))
+        md = (feat / "spec.md").read_text()
+        self.assertEqual(md.count("- Q: "), 1)
+        self.assertLess(md.index("## Clarifications"), md.index("## User Scenarios"))
+        self.assertIn("### Session 2026-12-16", md)
+        self.assertIn("→ A: A. option A (chosen by @octocat", md)
+        # Requirements are untouched, so no stamp changes.
+        self.assertEqual(ts.read_spec(md), ts.read_spec(self.SPEC))
+
+    def test_appends_to_an_existing_session_and_starts_a_new_one(self):
+        spec = "# F\n\n## Clarifications\n\n### Session 2026-12-16\n\n- Q: old → A: yes\n\n## Requirements\n\n- **FR-002**: a\n- **FR-003**: b\n"
+        d, feat = self.project(spec)
+        self.run_choices(d, feat, [choice_comment("conflict:FR-002+FR-003", "B", "wins", ["FR-002", "FR-003"])])
+        self.run_choices(d, feat, [choice_comment("conflict:FR-002+FR-004", "A", "revert", ["FR-002", "FR-004"], at="2026-12-17T01:00:00Z")])
+        md = (feat / "spec.md").read_text()
+        session = md[md.index("### Session 2026-12-16"):md.index("### Session 2026-12-17")]
+        self.assertEqual(session.count("- Q: "), 2)
+        self.assertLess(md.index("### Session 2026-12-17"), md.index("## Requirements"))
+
+    def test_only_the_bot_counts_and_a_later_answer_wins(self):
+        d, feat = self.project()
+        out = self.run_choices(d, feat, [choice_comment("conflict:FR-002+FR-003", "A", "revert", ["FR-002"], login="mallory")])
+        self.assertIn("no answered decision", out)
+        out = self.run_choices(d, feat, [choice_comment("conflict:FR-002+FR-003", "A", "revert", ["FR-002"]),
+                                         choice_comment("conflict:FR-002+FR-003", "B", "wins", ["FR-002"], at="2026-12-16T02:00:00Z")])
+        self.assertIn("-> B.", out)
+        self.assertNotIn("-> A.", out)
+
+    def test_a_decision_about_another_feature_is_skipped(self):
+        d, feat = self.project()
+        out = self.run_choices(d, feat, [choice_comment("conflict:FR-101+FR-102", "A", "revert", ["FR-101", "FR-102"])])
+        self.assertIn("no answered decision", out)
+
+
 class Feature(unittest.TestCase):
     """Rules step 1 without a feature branch."""
 

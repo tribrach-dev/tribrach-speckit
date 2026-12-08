@@ -12,6 +12,10 @@
 # - annotates each requirement that changed since its rule was written, and
 #   each Go or Swift function whose Lean definition changed since it was
 #   checked, on the line that records the old stamp;
+# - when two rules can't both hold, or a requirement declared not a rule
+#   changed, adds a "Which wins?" card with lettered options and fails until
+#   it is answered (`/tribrach choose X`, see /speckit.tribrach.ci's
+#   tribrach-converse.yml) and the follow-up is pushed;
 # - when the pull request changes spec.md, keeps a second comment listing
 #   each requirement added, changed or removed, with what its rules record
 #   (not blocking unless spec-changes is "fail").
@@ -144,7 +148,7 @@ runs:
         fi
     - name: Compare evidence with the base and comment
       id: check
-      uses: tribrach-dev/tribrach/actions/pr-check@cea57f747a999fa5c9598807be2e48d47e5fae53
+      uses: tribrach-dev/tribrach/actions/pr-check@69bdca4f107c24dcf5c00952fc2091c3b92d827e
       with:
         project: ${{ steps.find.outputs.project }}
         cards: ${{ steps.find.outputs.cards }}
@@ -152,6 +156,14 @@ runs:
         fail-on: ${{ inputs.fail-on }}
         comment: ${{ inputs.comment }}
         token: ${{ inputs.token }}
+    - name: Fail while a "Which wins?" card is open
+      if: steps.check.outputs.decisions != '' && steps.check.outputs.decisions != '0'
+      shell: bash
+      env:
+        COUNT: ${{ steps.check.outputs.decisions }}
+      run: |
+        echo "::error::TRK0902 $COUNT decision(s) only a person can make are open: rules that can't both hold, or a requirement declared not a rule whose text changed (Tribrach.Cards conflicts, Tribrach.Spec.check); fix: answer the \"Which wins?\" card with /tribrach choose X, run tribrach_spec.py choices FEATURE --pr N, and push the follow-up it names"
+        exit 1
     - name: Fail on spec changes that need a look
       if: inputs.spec-changes == 'fail' && steps.changes.outputs.attention == '1'
       shell: bash

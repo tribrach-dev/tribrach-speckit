@@ -18,8 +18,9 @@ $ARGUMENTS
 1. Run `{SCRIPT}` from the repository root (add a feature folder, such as
    `specs/001-feature`, to check one feature). For each feature with a
    `tribrach/` project it:
-   - reports requirements edited since their rule was written (`TRK0101`)
-     and rules naming requirements the spec no longer has (`TRK0102`);
+   - reports requirements edited since their rule was written (`TRK0101`),
+     requirements declared not a rule whose text changed (`TRK0105`), and
+     rules naming requirements the spec no longer has (`TRK0102`);
    - builds the Lean project, so every proof is checked again;
    - runs `lake exe cards --spec ../spec.md --require-current`: every
      requirement must be stated by a rule written from its current text, or
@@ -46,8 +47,15 @@ $ARGUMENTS
    - an unguarded path (TRG1201 or TRK0701): apply the shared check on that
      path. Mark it `tribrach:exempt X` only if the user confirms the path may
      skip the rule, and say why in a comment above it.
-   - a conflict or an unclear requirement: ask the user which wins, quoting
-     both requirements; don't pick one yourself.
+   - a conflict, a changed not-a-rule requirement (TRK0105) or an unclear
+     requirement: don't pick yourself. On a pull request, the check posts a
+     "Which wins?" card and someone with write access answers it with
+     `/tribrach choose X`; run `PY .specify/extensions/tribrach/scripts/tribrach_spec.py
+     choices specs/<feature> --pr <N>` to record the answer in the spec's
+     Clarifications (it restamps an "intended" not-a-rule entry itself),
+     then do the follow-up it prints (revert the edit, change the losing
+     requirement, its rule and the code, or narrow the edited one). With no
+     pull request, ask the user which wins, quoting both requirements.
    - a stale `RULES.md` or `SPEC-CHECK.md`: write it again with the command
      the message names (`lake exe cards --write RULES.md`, or `--spec
      ../spec.md --write SPEC-CHECK.md`) and commit it.

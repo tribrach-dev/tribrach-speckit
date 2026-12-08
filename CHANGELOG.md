@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- "Which wins?" cards: when two rules can't both hold, or a requirement
+  declared not a rule changed, the pull request comment asks a person
+  which wins, with lettered options derived from the finding (core
+  `tribrach.decisions.v1`). `/tribrach choose X` answers it (people with
+  write access; `tribrach-converse.yml`, written by `/speckit.tribrach.ci`),
+  `choices` records the answer in the spec's Clarifications, and the check
+  fails (TRK0902) until the follow-up is pushed. New example:
+  `examples/retry-policy`.
+- Not-a-rule entries carry a stamp (`notRule "FR-009" "<stamp>" "why"`), so
+  editing a scope limit is drift (TRK0105) instead of passing silently.
+- Generated pages (`RULES.md`, `SPEC-CHECK.md`) compare equal on a Windows
+  checkout that turned their line endings into CRLF.
+- Core pin 69bdca4.
+
 - A daily drift watch: `/speckit.tribrach.ci` also writes
   `tribrach-watch.yml`, which runs on every push to `main` and once a day
   (minute from the repository's name). Core's `actions/regression-watch`

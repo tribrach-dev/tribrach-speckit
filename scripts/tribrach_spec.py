@@ -19,11 +19,14 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py pins
     tribrach_spec.py guards CALLS.json ... [--json]
     tribrach_spec.py changes FEATURE_DIR --base REF [--root DIR] [--json] [--fail]
+    tribrach_spec.py choices FEATURE_DIR (--pr N [--repo OWNER/NAME] | --comments FILE) [--bot LOGINS]
 
 Diagnostics use the TRK prefix and name the Lean definition, the reason and
 the fix.
 """
 
+import base64
+import gzip
 import hashlib
 import json
 import os
@@ -36,7 +39,7 @@ import tempfile
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "cea57f747a999fa5c9598807be2e48d47e5fae53"
+CORE_REV = "69bdca4f107c24dcf5c00952fc2091c3b92d827e"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.2.0"
 # The every-path check in CI (paths/action.yml at the same tag).
@@ -184,7 +187,9 @@ def check_refs(reqs, rules, not_rules, path):
                     stale.append(ref["stamp"])
         line = {"id": r["id"], "text": r["text"], "stamp": r["stamp"], "rules": [x["rule"] for x in stating]}
         nr = next((n for n in not_rules if n["id"] == r["id"]), None)
-        if nr:
+        if nr and nr.get("stamp") and nr["stamp"] != r["stamp"]:
+            line["status"], line["why"], line["was"] = "not-a-rule-changed", nr["why"], [nr["stamp"]]
+        elif nr:
             line["status"], line["why"] = "not-a-rule", nr["why"]
         elif r["unclear"]:
             line["status"] = "unclear"
@@ -204,6 +209,8 @@ def check_refs(reqs, rules, not_rules, path):
 # --- finding features and the stamps their rules record ----------------------
 
 REF = re.compile(r'req\s+"([A-Z][A-Z0-9-]*[a-z]*)"\s+"([0-9a-f]{16})"')
+# A requirement declared not a rule, with the stamp of the text it was declared from.
+NOT_REF = re.compile(r'notRule\s+"([A-Z][A-Z0-9-]*[a-z]*)"\s+"([0-9a-f]{16})"')
 DEF = re.compile(r"^\s*(?:private\s+|protected\s+)?(?:def|abbrev|theorem)\s+([A-Za-z_][A-Za-z0-9_.']*)")
 NAMESPACE = re.compile(r"^\s*namespace\s+(\S+)")
 
@@ -300,6 +307,8 @@ def recorded_refs(proj):
                 name = ns + m.group(1)
             for m in REF.finditer(line):
                 refs.append({"id": m.group(1), "stamp": m.group(2), "file": str(f), "line": n, "lean": name})
+            for m in NOT_REF.finditer(line):
+                refs.append({"id": m.group(1), "stamp": m.group(2), "file": str(f), "line": n, "lean": name, "notRule": True})
     return refs
 
 
@@ -321,6 +330,11 @@ def drift(root, only=None):
                 findings.append({"code": "TRK0102", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
                                  "reason": f"{rel}:{ref['line']} records {ref['id']}, which {os.path.relpath(spec, root)} no longer has",
                                  "fix": "remove the ref (or the rule), or put the requirement back"})
+            elif r["stamp"] != ref["stamp"] and ref.get("notRule"):
+                findings.append({"code": "TRK0105", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
+                                 "was": ref["stamp"], "now": r["stamp"], "text": r["text"],
+                                 "reason": f"{ref['id']} is declared not a rule at {rel}:{ref['line']}, and its text changed since, so no rule notices what the edit means",
+                                 "fix": f"say whether it still isn't a rule (answer the pull request's \"Which wins?\" card, or decide here): if so record notRule \"{ref['id']}\" \"{r['stamp']}\" …; if it now describes behaviour, write a rule for it; if the edit was a mistake, revert it"})
             elif r["stamp"] != ref["stamp"] and ref["stamp"] == first_line.get(ref["id"]):
                 findings.append({"code": "TRK0101", "feature": feat.name, "id": ref["id"], "file": rel, "line": ref["line"], "lean": ref["lean"],
                                  "was": ref["stamp"], "now": r["stamp"], "text": r["text"], "restamp": True,
@@ -559,6 +573,8 @@ WORKFLOWS = (
      "a card per spec requirement and the every-path check on every pull request"),
     ("watch.yml", "tribrach-watch.yml",
      "on every push to main and daily, one issue per rule weaker than its baseline, and the every-path check"),
+    ("converse.yml", "tribrach-converse.yml",
+     "answers /tribrach commands in pull requests, including /tribrach choose on a \"Which wins?\" card"),
 )
 
 
@@ -945,10 +961,148 @@ def _go_warnings(vet, folder):
         if "TRG1203" in line:
             print("warning: " + line.strip())
 
+# --- "Which wins?": a person's choice, recorded in the spec --------------------
+
+CHOICE_MARK = "<!-- tribrach-choice:"
+DEFAULT_BOTS = "github-actions[bot],tribrach-verification[bot]"
+NEXT_STEP = {
+    "revert": "revert the edit to {ids}, so the requirements are as they were",
+    "wins": "change {ids} to agree, then the rules (and their stamps) and the code",
+    "narrow": "reword {ids} so it leaves the case alone, then its rule and stamp",
+    "discuss": "nothing yet: settle it, then answer the card again",
+    "restamp": "nothing more: the not-a-rule entry of {ids} now records the new text",
+    "write-rule": "write a rule for {ids} (`req` with its stamp) and drop its not-a-rule entry",
+}
+
+
+def choice_records(comments, bots=DEFAULT_BOTS):
+    """tribrach.choice.v1 records from the bot's own replies, oldest first;
+    a later answer to the same decision replaces an earlier one."""
+    allowed = {b.strip() for b in bots.split(",") if b.strip()}
+    found = {}
+    for c in comments:
+        if (c.get("user") or {}).get("login") not in allowed:
+            continue
+        m = re.search(re.escape(CHOICE_MARK) + r"([A-Za-z0-9+/=]+) -->", c.get("body") or "")
+        if not m:
+            continue
+        try:
+            rec = json.loads(gzip.decompress(base64.b64decode(m.group(1))))
+        except (ValueError, OSError):
+            continue
+        if rec.get("format") == "tribrach.choice.v1":
+            found[rec["decision"]["id"]] = rec
+    return list(found.values())
+
+
+def clarification(rec):
+    """One Spec Kit clarification bullet (`- Q: … → A: …`) for a choice."""
+    o, d = rec["option"], rec["decision"]
+    who = f"@{rec['by']}" if rec.get("by") else "a maintainer"
+    where = rec.get("comment") or (f"pull request #{rec['pr']}" if rec.get("pr") else "the pull request")
+    stamps = ", ".join(f"{r['id']} `{r['stamp']}`" for r in d.get("requirements", []))
+    return (f"- Q: {d['question']} → A: {o['letter']}. {o['label']} "
+            f"(chosen by {who} on {(rec.get('at') or '')[:10] or 'the pull request'}, {where}; "
+            f"decision `{d['id']}`; stamps {stamps})")
+
+
+def add_clarification(md, rec):
+    """The spec with the choice under ## Clarifications / ### Session DATE,
+    as Spec Kit's clarify step writes them. Requirements are untouched, so
+    no stamp changes. Returns (text, added)."""
+    line = clarification(rec)
+    key = rec.get("comment") or f"decision `{rec['decision']['id']}`"
+    if key in md and f"A: {rec['option']['letter']}. " in md:
+        return md, False
+    lines = md.split("\n")
+    session = f"### Session {(rec.get('at') or '')[:10] or 'undated'}"
+    heads = [i for i, l in enumerate(lines) if l.startswith("## ")]
+    clar = next((i for i in heads if lines[i].strip().lower() == "## clarifications"), None)
+    if clar is None:
+        at = next((i for i in heads if lines[i].lower().startswith("## user scenarios")), heads[0] if heads else len(lines))
+        lines[at:at] = ["## Clarifications", "", session, "", line, ""]
+        return "\n".join(lines), True
+    end = next((i for i in heads if i > clar), len(lines))
+    sess = next((i for i in range(clar, end) if lines[i].strip() == session), None)
+    if sess is None:
+        while end > clar + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = ["", session, "", line]
+        return "\n".join(lines), True
+    last = sess + 1
+    for i in range(sess + 1, end):
+        if lines[i].startswith("### "):
+            break
+        if lines[i].strip():
+            last = i
+    lines[last + 1:last + 1] = [line] if last > sess + 1 else ["", line]
+    return "\n".join(lines), True
+
+
+def restamp_not_rules(proj, reqs, ids):
+    """Record the current stamp on the not-a-rule entries of `ids`."""
+    now = {r["id"]: r["stamp"] for r in reqs}
+    changed = []
+    for f in lean_files(proj):
+        text = f.read_text(encoding="utf-8")
+        new = NOT_REF.sub(lambda m: f'notRule "{m.group(1)}" "{now[m.group(1)]}"' if m.group(1) in ids and m.group(1) in now else m.group(0), text)
+        if new != text:
+            write_lf(f, new)
+            changed.append(f)
+    return changed
+
+
+def pr_comments(pr, repo):
+    repo = repo or os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        url = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+        m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", url)
+        repo = m.group(1) if m else None
+    if not repo:
+        return None
+    out, page = [], 1
+    while True:
+        r = subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr}/comments?per_page=100&page={page}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return None
+        batch = json.loads(r.stdout or "[]")
+        out += batch
+        if len(batch) < 100:
+            return out
+        page += 1
+
+
+def choices(root, feat, comments, bots=DEFAULT_BOTS):
+    """Write each answered "Which wins?" card that names this feature's
+    requirements into its spec's Clarifications, and do what needs no
+    judgement (a restamp). Prints the follow-up each choice names."""
+    spec = feat / "spec.md"
+    md = spec.read_text(encoding="utf-8")
+    reqs = read_spec(md)
+    have = {r["id"] for r in reqs}
+    recs = [r for r in choice_records(comments, bots)
+            if any(x["id"] in have for x in r["decision"].get("requirements", []))]
+    if not recs:
+        print(f"no answered decision for {os.path.relpath(feat, root)}")
+        return 0
+    for rec in recs:
+        md, added = add_clarification(md, rec)
+        o = rec["option"]
+        ids = ", ".join(o.get("requirements") or []) or "the requirements"
+        if o["effect"] == "restamp":
+            for f in restamp_not_rules(feat / "tribrach", reqs, set(o.get("requirements") or [])):
+                print(f"restamped {os.path.relpath(f, root)}")
+        state = "recorded" if added else "already recorded"
+        print(f"{state}: {rec['decision']['id']} -> {o['letter']}. {o['label']}; next: {NEXT_STEP.get(o['effect'], 'the change it names').format(ids=ids)}")
+    write_lf(spec, md if md.endswith("\n") else md + "\n")
+    return 0
+
+
 # --- what a pull request changed in a spec ------------------------------------
 
 NOTRULES = re.compile(r"notRules\s*:?=\s*\[(.*?)\]", re.S)
-NOTRULE_ID = re.compile(r'\(\s*"([A-Z][A-Z0-9-]*[a-z]*)"\s*,')
+NOTRULE_ID = re.compile(r'(?:\(|notRule)\s*"([A-Z][A-Z0-9-]*[a-z]*)"\s*[,"]')
 
 
 def declared_not_rules(proj):
@@ -1085,11 +1239,14 @@ def main(argv):
         root = pathlib.Path(args[i + 1]).resolve()
         del args[i:i + 2]
     root = root or find_root()
-    base = None
-    if "--base" in args:
-        i = args.index("--base")
-        base = args[i + 1]
-        del args[i:i + 2]
+    def opt(name):
+        if name in args:
+            i = args.index(name)
+            v = args[i + 1]
+            del args[i:i + 2]
+            return v
+        return None
+    base, pr, repo, comments_file, bot = opt("--base"), opt("--pr"), opt("--repo"), opt("--comments"), opt("--bot")
     if not args:
         print(__doc__)
         return 2
@@ -1146,6 +1303,19 @@ def main(argv):
     if cmd == "baseline":
         feats = [pathlib.Path(p).resolve() for p in rest] or features(root)
         return baseline(root, feats)
+    if cmd == "choices" and len(rest) == 1:
+        feat = pathlib.Path(rest[0]).resolve()
+        bots = DEFAULT_BOTS
+        comments = None
+        if comments_file:
+            comments = json.loads(pathlib.Path(comments_file).read_text(encoding="utf-8"))
+        elif pr:
+            comments = pr_comments(pr, repo)
+        if comments is None:
+            print("TRK0901 can't read the pull request's comments (Tribrach.Cards conflicts and the spec check decide what is asked; "
+                  "the bot's reply records the answer); fix: pass --pr N with gh signed in, or --comments FILE", file=sys.stderr)
+            return 2
+        return choices(root, feat, comments, bot or bots)
     if cmd == "changes" and len(rest) == 1 and base:
         try:
             ch = changes(root, pathlib.Path(rest[0]).resolve(), base)
