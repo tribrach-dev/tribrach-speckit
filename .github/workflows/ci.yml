@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 env:
-  CORE_REV: 55c677a32ead250f21ca48e8e4a4dce36e48c41c
+  CORE_REV: cea57f747a999fa5c9598807be2e48d47e5fae53
   TRIBRACH_GO_REV: bdf15a66eaa134868ad02b7302a68a4f7e776c92
   TRIBRACH_RUST_REV: d989d55d5ea6a6c161cc34928c8e12b40e31e2d8
-  SPEC_KIT_REF: v1.4.8
+  SPEC_KIT_REF: v1.4.9
 
 jobs:
   script:
@@ -163,6 +163,10 @@ jobs:
           specify extension add --dev "$GITHUB_WORKSPACE"
           specify extension list | grep -q "Tribrach"
           for c in rules check drift ci; do test -f ".claude/skills/speckit-tribrach-$c/SKILL.md"; done
+          # Step 1 of rules runs the script through the Python Spec Kit found, and
+          # no step hard-codes python3 (a Store alias on Windows).
+          grep -q "tribrach_spec.py feature" .claude/skills/speckit-tribrach-rules/SKILL.md
+          ! grep -q "python3 .specify/extensions/tribrach/scripts/tribrach_spec.py requirements" .claude/skills/speckit-tribrach-rules/SKILL.md
           grep -q "speckit.tribrach.drift post_tool_use" .claude/settings.json
           mkdir specs
           cp -r "$GITHUB_WORKSPACE/examples/catalog-trust/specs/001-catalog-trust" specs/

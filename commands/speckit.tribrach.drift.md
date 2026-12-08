@@ -15,7 +15,9 @@ has, it tells the agent once; it stays quiet while nothing changes. When
 the tool use edited a Go or Swift file with `//tribrach:link`
 annotations, it also compares their stamps with the exported manifest.
 
-Run by hand:
+Run by hand, from the repository root, with the project's Python 3
+(`python3` on macOS and Linux; `py -3` or `python` on Windows, never the
+Microsoft Store `python3` alias):
 
 ```bash
 python3 .specify/extensions/tribrach/scripts/tribrach_spec.py drift

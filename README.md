@@ -115,6 +115,7 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0101 | A requirement changed since the rule recording it was written |
 | TRK0102 | A rule records a requirement the spec no longer has |
 | TRK0103 | Two requirements share an id |
+| TRK0104 | No feature branch or feature.json, and more than one feature: name the folder |
 | TRK0201 | A linked Go/Swift function has no readable manifest above it |
 | TRK0202 | A linked function names a Lean definition the manifest doesn't link |
 | TRK0203 | The Lean definition changed since the function was checked against it |
@@ -128,7 +129,8 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0703 | An exemption on a function that reads nothing guarded (warning) |
 | TRK0704 | An unguarded path has calls the extractor couldn't follow (shown, not blocking) |
 | TRK0705 | A call graph has a malformed annotation or a repeated function id |
-| TRK0706 | Go code has annotations and `tribrach-vet` isn't installed (CI); a note locally |
+| TRK0706 | Annotated code whose checker (`tribrach-vet`, `tribrach-rust`) isn't installed (CI); a note locally |
+| TRK0707 | A public function next to a linked one is neither linked nor exempt |
 | TRK0801 | A feature has no evidence baseline, so the daily watch skips it (`tribrach_spec.py baseline`) |
 | TRK0802 | A feature's rules don't build, so `baseline` has nothing to record |
 
