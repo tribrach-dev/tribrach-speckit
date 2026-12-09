@@ -21,7 +21,7 @@ with a transient gateway error, the client retries before giving up.
 
 - **FR-001**: The client MUST return a 200 answer to the caller as a success.
 - **FR-002**: The client MUST retry a request that failed with 502, 503 or
-  520 to 524, at most twice.
+  520 to 527, at most twice.
 - **FR-003**: The client MUST NOT retry a request that failed with an invalid
   origin certificate (526): it is not transient.
 - **FR-004**: The client MUST report a failure to the caller once it will not
