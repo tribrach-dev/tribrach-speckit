@@ -17,7 +17,9 @@
 - The pull request comment's "Rule cards" fold shows the cards, and the
   problems found, even when the model breaks a rule (core #130); it used to
   be empty then.
-- Core pin 4fddb14.
+- A rule the model breaks gets a card that says so, with examples of the
+  break, instead of listing the break as allowed (core #131).
+- Core pin 6204e30.
 
 - A daily drift watch: `/speckit.tribrach.ci` also writes
   `tribrach-watch.yml`, which runs on every push to `main` and once a day
