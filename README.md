@@ -37,7 +37,7 @@ keeps them honest as the spec and the code change.
 ## Install
 
 ```bash
-specify extension add tribrach --from https://github.com/tribrach-dev/tribrach-speckit/archive/refs/tags/v0.1.0.zip
+specify extension add tribrach --from https://github.com/tribrach-dev/tribrach-speckit/archive/refs/tags/v0.2.0.zip
 ```
 
 or, from a clone, `specify extension add --dev path/to/tribrach-speckit`.
@@ -151,7 +151,7 @@ Core's diagnostics (`TR0720`-`TR0723` for the spec check) come from
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: tribrach-dev/tribrach-speckit@v0.1.0
+- uses: tribrach-dev/tribrach-speckit@v0.2.0
   with:
     feature: specs/001-feature
 ```

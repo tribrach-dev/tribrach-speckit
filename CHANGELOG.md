@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-09)
 
 - Spec changes need a ticket: core's ticket gate (`Tribrach.Tickets`) runs
   on every requirement a pull request changes. A rule records the work item
