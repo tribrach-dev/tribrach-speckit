@@ -20,4 +20,4 @@ jobs:
     if: contains(github.event.comment.body, '/tribrach') && github.event.comment.user.type != 'Bot'
     runs-on: ubuntu-latest
     steps:
-      - uses: tribrach-dev/tribrach/actions/converse@4fddb14d3481bd1366b1c46c6c686461531df28e
+      - uses: tribrach-dev/tribrach/actions/converse@6204e302bc346b40506be1c666578446d93b8189
