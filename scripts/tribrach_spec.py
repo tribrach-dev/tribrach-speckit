@@ -39,7 +39,7 @@ import tempfile
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "69bdca4f107c24dcf5c00952fc2091c3b92d827e"
+CORE_REV = "4fddb14d3481bd1366b1c46c6c686461531df28e"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.2.0"
 # The every-path check in CI (paths/action.yml at the same tag).
