@@ -14,7 +14,10 @@
   editing a scope limit is drift (TRK0105) instead of passing silently.
 - Generated pages (`RULES.md`, `SPEC-CHECK.md`) compare equal on a Windows
   checkout that turned their line endings into CRLF.
-- Core pin 69bdca4.
+- The pull request comment's "Rule cards" fold shows the cards, and the
+  problems found, even when the model breaks a rule (core #130); it used to
+  be empty then.
+- Core pin 4fddb14.
 
 - A daily drift watch: `/speckit.tribrach.ci` also writes
   `tribrach-watch.yml`, which runs on every push to `main` and once a day
