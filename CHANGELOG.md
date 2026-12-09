@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Spec changes need a ticket: core's ticket gate (`Tribrach.Tickets`) runs
+  on every requirement a pull request changes. A rule records the work item
+  that asked for its new text, `req "FR-002" "<stamp>" (was := "<old stamp>")
+  (ticket := "gh:#42")`, with any tracker's id as `scheme:id`. An edit no
+  ticket asked for is TR0724; a ticketed edit that leaves the other side of
+  a rule conflict uncovered is TR0727. `tickets FEATURE --base REF` and
+  `check --base REF [--require-ticket]` run it locally; the action's new
+  `tickets` input reports it (default), requires it, or turns it off. The
+  retry example shows the same 527 edit unticketed (red) and for gh:#42.
+  Core pin e087f33.
+
 - "Which wins?" cards: when two rules can't both hold, or a requirement
   declared not a rule changed, the pull request comment asks a person
   which wins, with lettered options derived from the finding (core

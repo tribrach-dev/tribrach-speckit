@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  CORE_REV: 6204e302bc346b40506be1c666578446d93b8189
+  CORE_REV: e087f335bf081221a92642912a05c7c8913146b5
   TRIBRACH_GO_REV: bdf15a66eaa134868ad02b7302a68a4f7e776c92
   TRIBRACH_RUST_REV: d989d55d5ea6a6c161cc34928c8e12b40e31e2d8
   SPEC_KIT_REF: v1.4.9
@@ -55,6 +55,8 @@ jobs:
         run: |
           lake build
           ./check.sh
+      - name: The ticket gate fails the 527 edit with no ticket and passes it recorded for gh:#42
+        run: bash tests/ticket-gate-case.sh
       - name: The exported Go manifest is committed as built
         run: git diff --exit-code -- examples/catalog-trust/go/tribrach.manifest.json
       - name: Go code matches its Lean link (tribrach-vet), and a stale stamp fails

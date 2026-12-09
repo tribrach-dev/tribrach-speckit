@@ -122,6 +122,8 @@ python3 .specify/extensions/tribrach/scripts/tribrach_spec.py guards calls.json
 | TRK0203 | The Lean definition changed since the function was checked against it |
 | TRK0301 | No spec.md to scaffold from |
 | TRK0401 | `lake` isn't installed |
+| TRK0402 | The ticket gate can't run because the feature's rules don't build |
+| TRK0403 | The feature's `cards` has no ticket gate (core before e087f33): update the core pin |
 | TRK0501 | The action's feature has no spec.md or tribrach/ project |
 | TRK0601 | git has no base commit to read spec.md from (check out with `fetch-depth: 0`) |
 | TRK0602 | With `spec-changes: fail`, a spec change needs a look |
@@ -201,6 +203,31 @@ writes it into the spec's `## Clarifications`, the place Spec Kit keeps
 decisions, with who chose, when, the comment and the stamps, and restamps
 an "intended" not-a-rule entry itself. The check stays red (TRK0902) until
 the follow-up the choice names is pushed and the finding is gone.
+
+### Spec changes need a ticket
+
+Spec changes enter through a work item: a triaged issue or a new feature.
+So whether an edit to a requirement was meant is a lookup, not a guess. The
+rule that states the requirement records the ticket and the text it
+replaced, in the repository, so every run gives the same answer offline:
+
+```lean
+req "FR-002" "<new stamp>" (was := "<old stamp>") (ticket := "gh:#42")
+```
+
+A ticket is `scheme:id` for any tracker (`gh:#42`, `jira:PAY-8`,
+`linear:ENG-4`, a link). The action runs core's ticket gate on every
+requirement the pull request changed: an edit no ticket asked for is
+`TR0724`, a ticketed edit with no `was` is `TR0725`, one made against text
+the base no longer has is `TR0726`, and a ticket that changed one side of a
+rule conflict without covering the other is `TR0727` (the "Which wins?" card
+stays open). It warns by default; set `tickets: require` to block. Locally:
+`tribrach_spec.py tickets specs/<feature> --base main --require-ticket`.
+
+The retry example shows the same edit both ways: FR-002 widened to 527 with
+no ticket fails (`TR0724`); recorded for `gh:#42` it passes the gate, and
+the conflict with FR-003 still asks which wins. Same edit; whether it's
+right depends on the ticket.
 
 Not-a-rule entries record the stamp of their text, `notRule "FR-009"
 "<stamp>" "why"`, so editing one is drift too (TRK0105). Entries written as
