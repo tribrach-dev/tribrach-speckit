@@ -11,7 +11,8 @@ in github.com/tribrach-dev/tribrach), so this script and `lake exe cards
     tribrach_spec.py drift [FEATURE_DIR ...] [--root DIR] [--hook] [--json]
     tribrach_spec.py links [--root DIR] [--json]
     tribrach_spec.py scaffold FEATURE_DIR [--force]
-    tribrach_spec.py check [FEATURE_DIR ...] [--root DIR]
+    tribrach_spec.py check [FEATURE_DIR ...] [--root DIR] [--base REF [--require-ticket]]
+    tribrach_spec.py tickets FEATURE_DIR --base REF [--root DIR] [--require-ticket]
     tribrach_spec.py workflow [--root DIR] [--force]
     tribrach_spec.py baseline [FEATURE_DIR ...] [--root DIR]
     tribrach_spec.py languages [--root DIR] [--json]
@@ -39,7 +40,7 @@ import tempfile
 
 # The core commit the scaffolded projects and the workflow pin. Bump it
 # with the examples' lakefiles (tests/test_extension.py checks they agree).
-CORE_REV = "6204e302bc346b40506be1c666578446d93b8189"
+CORE_REV = "e087f335bf081221a92642912a05c7c8913146b5"
 LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0"
 ACTION_REF = "tribrach-dev/tribrach-speckit@v0.2.0"
 # The every-path check in CI (paths/action.yml at the same tag).
@@ -532,7 +533,61 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd).returncode
 
 
-def check(root, feats):
+def tickets(root, feat, base, require=False):
+    """Core's ticket gate (Tribrach.Tickets) on one feature: every requirement
+    spec.md changed since `base` must be recorded for a ticket, with the text
+    it replaced, and a ticket that changes one side of a rule conflict must
+    cover the other side. Prints the gate's findings; returns 1 when there
+    are any and `require` is set, 2 when it can't run, else 0. Needs the
+    feature's project built (lake build)."""
+    try:
+        subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{base}^{{tree}}"], cwd=root,
+                       capture_output=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        print(f"TRK0601 can't read {base} to compare spec.md with; Lean: Tribrach.Tickets; "
+              "fix: fetch the base, e.g. actions/checkout with fetch-depth: 0", file=sys.stderr)
+        return 2
+    before = git_show(root, base, feat / "spec.md")
+    if before is None:
+        print(f"{os.path.relpath(feat, root)}: new spec, nothing to compare with {base}")
+        return 0
+    proj = feat / "tribrach"
+    name = os.path.relpath(feat, root)
+    if subprocess.run(["lake", "build"], cwd=proj, capture_output=True).returncode != 0:
+        print(f"TRK0402 {name}/tribrach doesn't build, so the ticket gate can't run; Lean: the feature's rules; "
+              f"fix: lake build in {name}/tribrach", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory() as tmp:
+        base_md = pathlib.Path(tmp) / "spec.base.md"
+        base_md.write_text(before, encoding="utf-8")
+        cmd = ["lake", "exe", "cards", "--spec", "../spec.md", "--base", str(base_md)]
+        out = subprocess.run(["lake", "exe", "cards", "conflicts", "--json"], cwd=proj, capture_output=True, text=True)
+        try:
+            if json.loads(out.stdout).get("format") == "tribrach.conflicts.v1":
+                conflicts = pathlib.Path(tmp) / "conflicts.json"
+                conflicts.write_text(out.stdout, encoding="utf-8")
+                cmd += ["--conflicts", str(conflicts)]
+        except (ValueError, AttributeError):
+            pass
+        res = subprocess.run(cmd + ["--json"], cwd=proj, capture_output=True, text=True)
+    try:
+        gate = json.loads(res.stdout)["tickets"]
+        assert gate["format"] == "tribrach.tickets.v1" and gate["checked"]
+    except (ValueError, KeyError, TypeError, AssertionError):
+        print(f"TRK0403 {name}: the feature's `cards` gave no ticket gate (core before #132?); Lean: Tribrach.Tickets; "
+              f"fix: pin core {CORE_REV[:7]} or later in {name}/tribrach/lakefile.toml and run lake update", file=sys.stderr)
+        return 2
+    if not gate["findings"]:
+        n = len(gate["changes"])
+        print(f"{name}: {n} requirement{'s' if n != 1 else ''} changed since {base}, each recorded for a ticket"
+              if n else f"{name}: no requirement changed since {base}")
+        return 0
+    for f in gate["findings"]:
+        print(f"{f['code']} {f['id']} {f['kind']}; Lean: Tribrach.Tickets; fix: {f['fix']}", file=sys.stderr)
+    return 1 if require else 0
+
+
+def check(root, feats, base=None, require_ticket=False):
     lake = shutil.which("lake")
     status = 0
     found = drift(root) + link_findings(root)
@@ -552,11 +607,15 @@ def check(root, feats):
             cmds.append(["lake", "exe", "cards", "--check", "RULES.md"])
         if (proj / "SPEC-CHECK.md").exists():
             cmds.append(["lake", "exe", "cards", "--spec", "../spec.md", "--check", "SPEC-CHECK.md"])
+        built = True
         for cmd in cmds:
             if run(cmd, proj) != 0:
                 status = 1
                 if cmd[:2] == ["lake", "build"]:
+                    built = False
                     break
+        if base and built:
+            status |= 1 if tickets(root, feat, base, require_ticket) != 0 else 0
     status |= 1 if paths(root, strict=False) == 1 else 0
     return status
 
@@ -1237,6 +1296,7 @@ def main(argv):
     args = list(argv)
     flag = lambda f: f in args and (args.remove(f) or True)
     as_json, force, is_hook, fail = flag("--json"), flag("--force"), flag("--hook"), flag("--fail")
+    require_ticket = flag("--require-ticket")
     root = None
     if "--root" in args:
         i = args.index("--root")
@@ -1290,7 +1350,9 @@ def main(argv):
         return scaffold(pathlib.Path(rest[0]).resolve(), force)
     if cmd == "check":
         feats = [pathlib.Path(p).resolve() for p in rest] or features(root)
-        return check(root, feats)
+        return check(root, feats, base, require_ticket)
+    if cmd == "tickets" and len(rest) == 1 and base:
+        return tickets(root, pathlib.Path(rest[0]).resolve(), base, require_ticket)
     if cmd == "languages" and not rest:
         langs = languages(root)
         print(json.dumps(langs, indent=2) if as_json else "\n".join(f"{k}: {', '.join(v)}" for k, v in sorted(langs.items())))

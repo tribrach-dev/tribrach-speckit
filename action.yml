@@ -18,7 +18,10 @@
 #   tribrach-converse.yml) and the follow-up is pushed;
 # - when the pull request changes spec.md, keeps a second comment listing
 #   each requirement added, changed or removed, with what its rules record
-#   (not blocking unless spec-changes is "fail").
+#   (not blocking unless spec-changes is "fail");
+# - runs core's ticket gate on those changes: each changed requirement's
+#   rule must record the ticket that asked for it and the text it replaced
+#   (a warning by default; set tickets: require to block).
 #
 #   on: pull_request
 #   permissions:
@@ -62,6 +65,9 @@ inputs:
   spec-changes:
     description: When the pull request changes spec.md, "comment" lists the requirements it added, changed or removed in a comment; "fail" also fails the check when one needs a look (a rule written from old text, a new requirement with no rule, a removed one a rule still states); "off" does neither.
     default: comment
+  tickets:
+    description: The ticket gate (core's Tribrach.Tickets) on every requirement spec.md changed since `base`. "report" shows each change no ticket asked for (TR0724), with no `was` (TR0725), against text the base no longer has (TR0726), or that leaves the other side of a rule conflict uncovered (TR0727) as a warning; "require" fails the check on them; "off" skips it. A rule records its ticket as `req "FR-002" "<stamp>" (was := "<old stamp>") (ticket := "gh:#42")`.
+    default: report
   base:
     description: The git ref to compare spec.md with. Needs the history (actions/checkout with fetch-depth 0).
     default: ${{ github.event.pull_request.base.sha }}
@@ -148,7 +154,7 @@ runs:
         fi
     - name: Compare evidence with the base and comment
       id: check
-      uses: tribrach-dev/tribrach/actions/pr-check@6204e302bc346b40506be1c666578446d93b8189
+      uses: tribrach-dev/tribrach/actions/pr-check@e087f335bf081221a92642912a05c7c8913146b5
       with:
         project: ${{ steps.find.outputs.project }}
         cards: ${{ steps.find.outputs.cards }}
@@ -156,6 +162,30 @@ runs:
         fail-on: ${{ inputs.fail-on }}
         comment: ${{ inputs.comment }}
         token: ${{ inputs.token }}
+    - name: Ticket gate
+      if: ${{ !cancelled() && inputs.tickets != 'off' && inputs.base != '' }}
+      shell: bash
+      env:
+        SCRIPT: ${{ github.action_path }}/scripts/tribrach_spec.py
+        ROOT: ${{ inputs.root }}
+        FEATURE: ${{ inputs.feature }}
+        BASE: ${{ inputs.base }}
+        MODE: ${{ inputs.tickets }}
+      run: |
+        export PATH="$HOME/.elan/bin:$PATH"
+        status=0
+        python3 "$SCRIPT" tickets "$FEATURE" --root "$ROOT" --base "$BASE" --require-ticket \
+          > "$RUNNER_TEMP/tickets.out" 2> "$RUNNER_TEMP/tickets.err" || status=$?
+        cat "$RUNNER_TEMP/tickets.out"
+        level=warning; [ "$MODE" = "require" ] && level=error
+        while IFS= read -r line; do
+          case "$line" in TR07*|TRK*) echo "::$level title=Ticket gate::${line//%/%25}" ;; *) echo "$line" ;; esac
+        done < "$RUNNER_TEMP/tickets.err"
+        { echo "### Ticket gate: $(basename "${FEATURE%/}")"; echo
+          cat "$RUNNER_TEMP/tickets.out"; sed 's/^/- /' "$RUNNER_TEMP/tickets.err"; } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$status" -gt 1 ]; then exit 1; fi
+        if [ "$status" -eq 1 ] && [ "$MODE" = "require" ]; then exit 1; fi
+        exit 0
     - name: Fail while a "Which wins?" card is open
       if: steps.check.outputs.decisions != '' && steps.check.outputs.decisions != '0'
       shell: bash

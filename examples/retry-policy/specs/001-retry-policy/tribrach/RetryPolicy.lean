@@ -194,4 +194,22 @@ def widened : Setup model := base [success, retryWidened, certificateFinal, repo
   [("Transient errors are retried", "A bad certificate is final", "`answer` 526"),
    ("Transient errors are retried", "A failure is reported", "`answer` 526")]
 
+/-! ## The same edit, for a ticket
+
+Spec changes enter through a work item. `widened` records the new text but
+no ticket, so the ticket gate (`cards --spec ../spec.edited.md --base
+../spec.md`) calls the edit unauthorised (`TR0724`). `ticketed` is the same
+edit for the ticket that asked for it, with the text it replaced (`was`):
+the gate lets the edit through, but with the conflicts passed in
+(`--conflicts`) it still finds FR-003 and FR-004 untouched by that ticket
+(`TR0727`), so the "Which wins?" card stays open. Same edit; whether it's
+right depends on the ticket. -/
+
+def retryTicketed : Rule model :=
+  { retryWidened with
+    requirements := [req "FR-002" editedStamp (was := "6b86eba906ea76f9") (ticket := "gh:#42"),
+                     req "US1-AS1" "c9248f1854af2b2d"] }
+
+def ticketed : Setup model := base [success, retryTicketed, certificateFinal, reportFailure, retrySends]
+
 end RetryPolicy

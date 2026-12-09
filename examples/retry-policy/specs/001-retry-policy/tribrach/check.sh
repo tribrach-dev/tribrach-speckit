@@ -7,7 +7,11 @@
 #    check must find both, and the card must offer to revert the edit;
 #  - ../spec.scope.md flips FR-009, a requirement declared not a rule: the
 #    spec check must report it changed, the card must ask whether that is
-#    meant, and recording "intended" must make the spec current again.
+#    meant, and recording "intended" must make the spec current again;
+#  - the ticket gate on the same FR-002 edit: with no ticket it is
+#    unauthorised (TR0724); for ticket gh:#42 (`ticketed`) the edit is let
+#    through, but with the conflicts passed in, FR-003 and FR-004 are still
+#    open for that ticket (TR0727).
 set -eu
 here=$(pwd)
 cv="$here/.lake/packages/tribrach/actions/converse/converse.py"
@@ -55,4 +59,15 @@ python3 "$script" choices "$tmp/p/specs/001-retry-policy" --root "$tmp/p" --comm
 grep -q "^## Clarifications" "$tmp/p/specs/001-retry-policy/spec.md" || { echo "the choice must be in the spec's Clarifications"; exit 1; }
 grep -q 'notRule "FR-009" "6ecd149d92a0d2ea"' "$tmp/p/specs/001-retry-policy/tribrach/RetryPolicy.lean" || { echo "intended must restamp FR-009"; exit 1; }
 python3 "$script" drift --root "$tmp/p" > /dev/null || { echo "after the choice, nothing drifts"; exit 1; }
+# Same edit; whether it's right depends on the ticket. (The model doesn't
+# retry 527 yet, so each run also reports that violation; only the gate's
+# codes are checked here.)
+lake exe cards --widened --spec ../spec.edited.md --base ../spec.md --require-ticket > /dev/null 2> "$tmp/gate.err" || true
+grep -q '^TR0724 FR-002 unauthorised' "$tmp/gate.err" || { echo "an edit no ticket asked for must be unauthorised (TR0724)"; cat "$tmp/gate.err"; exit 1; }
+lake exe cards --ticketed --spec ../spec.edited.md --base ../spec.md --require-ticket > /dev/null 2> "$tmp/gate.err" || true
+if grep -q '^TR072' "$tmp/gate.err"; then echo "the edit for gh:#42 must pass the ticket gate"; cat "$tmp/gate.err"; exit 1; fi
+lake exe cards --ticketed --spec ../spec.edited.md --base ../spec.md --require-ticket --conflicts "$tmp/conflicts.json" > /dev/null 2> "$tmp/gate.err" || true
+for r in FR-003 FR-004; do
+  grep -q "^TR0727 $r incomplete" "$tmp/gate.err" || { echo "gh:#42 leaves $r's conflict open, so the gate must say TR0727"; cat "$tmp/gate.err"; exit 1; }
+done
 echo "retry-policy: all checks passed"
