@@ -215,3 +215,4 @@ jobs:
         with:
           root: examples/${{ matrix.example }}
           feature: examples/${{ matrix.example }}/specs/001-${{ matrix.example }}
+          tickets: require
