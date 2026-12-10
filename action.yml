@@ -154,7 +154,7 @@ runs:
         fi
     - name: Compare evidence with the base and comment
       id: check
-      uses: tribrach-dev/tribrach/actions/pr-check@8eed3354ce23cbe25259bac80b050d1792bcc593
+      uses: tribrach-dev/tribrach/actions/pr-check@c69cd9682dadfdb0622b78090991025399bda659
       with:
         project: ${{ steps.find.outputs.project }}
         cards: ${{ steps.find.outputs.cards }}
